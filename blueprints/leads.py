@@ -722,11 +722,24 @@ def actualizar_lead(lead_id):
             except (ValueError, TypeError):
                 return jsonify({"error": f"{uuid_field} inválido"}), 400
 
+    # FIX-2026-11-19: corregir la fecha de cierre de un trato ya ganado. Antes
+    # el modal de factura solo cambiaba factura_fecha; el lead y su venta
+    # seguían con la fecha original, que es la que cuentan Metas y Comisiones.
+    if data.get("fecha_cierre"):
+        err = _corregir_fecha_cierre(lead, data["fecha_cierre"])
+        if err:
+            db.session.rollback()
+            return jsonify({"error": err[0]}), err[1]
+
     for campo in ["nombre", "telefono", "email", "marca_interes", "cantidad_productos",
                    "precio_unitario", "valor_estimado", "motivo_perdida",
                    "usuario_asignado_id", "tipo_industria", "tamano_empresa",
                    "num_sucursales", "tipo_cliente", "tipo_venta", "notas",
                    "account_id", "contact_id",
+                   # FIX-2026-11-19: el modal de edición siempre los manda
+                   # (y exige el estado), pero no se guardaban: cada edición
+                   # volvía a pedir el estado de la república.
+                   "estado_cliente", "empresa_nombre",
                    # FEAT 24-jun-2026: campos de factura para cierre ganado
                    "factura_numero", "factura_monto", "factura_notas"]:
         if campo in data:
@@ -1353,6 +1366,52 @@ def _fecha_de_cierre(valor):
         return parsed.astimezone(timezone.utc)
     except (ValueError, TypeError):
         return datetime.now(timezone.utc)
+
+
+def _corregir_fecha_cierre(lead, valor):
+    """Mueve la fecha de cierre del lead y de sus ventas activas a la vez.
+
+    Van juntas por la misma razón que en el cierre: si el lead y la venta
+    caen en meses distintos, Metas y Comisiones vuelven a discrepar.
+
+    No se mueve lo que ya se liquidó: una comisión pagada, o un corte ya
+    autorizado en el mes de origen o en el de destino. Devuelve
+    (mensaje, status) si no se puede, o None si quedó corregida.
+    """
+    from models import Sale, ComisionCorte
+
+    if lead.etapa_pipeline != EtapaPipeline.CIERRE_GANADO:
+        return ("Solo un trato cerrado ganado tiene fecha de cierre", 400)
+    try:
+        nueva = _fecha_de_cierre(valor)
+    except (ValueError, TypeError):
+        return ("Fecha de cierre inválida (formato YYYY-MM-DD)", 400)
+
+    ventas = (Sale.query.filter(Sale.lead_id == lead.id, Sale.status == "activa",
+                                Sale.opportunity_id.is_(None)).all())
+    if any(v.commission_status == "pagada" for v in ventas):
+        return ("La comisión de esta venta ya se pagó: la fecha de cierre "
+                "ya no se puede mover", 409)
+
+    meses = {nueva.astimezone(timezone.utc).strftime("%Y-%m")}
+    for f in [lead.fecha_cierre] + [v.closed_at for v in ventas]:
+        if f:
+            meses.add(f.astimezone(timezone.utc).strftime("%Y-%m"))
+    vendedores = {v.user_id for v in ventas if v.user_id} or \
+        ({lead.usuario_asignado_id} if lead.usuario_asignado_id else set())
+    if vendedores:
+        autorizado = (ComisionCorte.query
+                      .filter(ComisionCorte.usuario_id.in_(vendedores),
+                              ComisionCorte.mes.in_(meses),
+                              ComisionCorte.estado == "autorizada").first())
+        if autorizado:
+            return (f"El corte de comisiones de {autorizado.mes} ya está autorizado: "
+                    "pide a dirección que lo reabra antes de mover la fecha", 409)
+
+    lead.fecha_cierre = nueva
+    for v in ventas:
+        v.closed_at = nueva
+    return None
 
 
 def recalcular_venta_de_lead(lead):

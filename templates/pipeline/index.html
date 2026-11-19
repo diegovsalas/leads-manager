@@ -6958,6 +6958,9 @@ async function confirmarGanado(){
   }
   // También actualizar valor_estimado si lo cambiaron en el cierre
   if(monto) body.valor_estimado = parseFloat(monto);
+  // FIX-2026-11-19: al corregir un trato ya cerrado, esta fecha es también
+  // la del cierre (como lo fue al cerrarlo): el lead y su venta se mueven.
+  if(_mgModo === 'factura' && fecha) body.fecha_cierre = fecha;
 
   try{
     // 1. Guardar tipo_venta y factura ANTES de mover la etapa, así si el
