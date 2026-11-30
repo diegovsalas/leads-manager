@@ -94,7 +94,7 @@ def listar_leads():
     FEAT-2026-06-29: filtro global ?un=Aromatex/Pestex/Weldex/Nexo.
     Leads sin marca_interes siguen visibles aunque haya filtro
     (forzar al equipo a clasificarlos)."""
-    from blueprints.auth import get_vendedor_filter, effective_un_from_request
+    from blueprints.auth import get_vendedor_filter, effective_un_from_request, propios_fuera_de_alcance
     from un_filter import filtrar_leads_por_un
     vendedor_id = get_vendedor_filter()
     q = Lead.query
@@ -111,7 +111,8 @@ def listar_leads():
             except (ValueError, TypeError):
                 pass
     # Filtro global por UN
-    q = filtrar_leads_por_un(q, Lead, effective_un_from_request(request.args.get("un")))
+    q = filtrar_leads_por_un(q, Lead, effective_un_from_request(request.args.get("un")),
+                             propios_de=propios_fuera_de_alcance())
     leads = q.order_by(Lead.fecha_actualizacion.desc()).all()
     return jsonify([l.to_dict() for l in leads])
 
@@ -121,13 +122,15 @@ def obtener_lead(lead_id):
     lead = db.session.get(Lead, lead_id)
     if not lead:
         return jsonify({"error": "Lead no encontrado"}), 404
-    from blueprints.auth import get_vendedor_filter, is_commercial_read_role, allowed_units_for_role
+    from blueprints.auth import (get_vendedor_filter, is_commercial_read_role,
+                                 allowed_units_for_role, es_lead_propio)
     from un_filter import normalizar_un
     owner = get_vendedor_filter()
     if not is_commercial_read_role() and (not owner or str(lead.usuario_asignado_id) != str(owner)):
         return jsonify({"error": "Lead no encontrado"}), 404
     units = allowed_units_for_role()
-    if units and not any(normalizar_un(m) in units for m in [lead.marca_interes] + list(lead.marcas_interes or [])):
+    # FIX-2026-11-30: lo que tiene asignado lo abre aunque sea de otra unidad.
+    if units and not es_lead_propio(lead) and not any(normalizar_un(m) in units for m in [lead.marca_interes] + list(lead.marcas_interes or [])):
         return jsonify({"error": "Lead no encontrado"}), 404
     return jsonify(lead.to_dict())
 
@@ -1774,7 +1777,7 @@ def exportar_pipe_csv():
 
     Acepta ?etapa= para exportar una sola columna del tablero.
     """
-    from blueprints.auth import get_vendedor_filter, effective_un_from_request
+    from blueprints.auth import get_vendedor_filter, effective_un_from_request, propios_fuera_de_alcance
     from un_filter import filtrar_leads_por_un
     import comisiones as C
 
@@ -1792,7 +1795,8 @@ def exportar_pipe_csv():
                 q = q.filter(Lead.usuario_asignado_id == filtro)
             except (ValueError, TypeError):
                 pass
-    q = filtrar_leads_por_un(q, Lead, effective_un_from_request(request.args.get("un")))
+    q = filtrar_leads_por_un(q, Lead, effective_un_from_request(request.args.get("un")),
+                             propios_de=propios_fuera_de_alcance())
 
     etapa_filtro = (request.args.get("etapa") or "").strip()
     if etapa_filtro:

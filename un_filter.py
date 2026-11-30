@@ -62,7 +62,7 @@ def es_un_valida(un):
     return normalizar_un(un) is not None
 
 
-def filtrar_leads_por_un(query, lead_model, un):
+def filtrar_leads_por_un(query, lead_model, un, propios_de=None):
     """Aplica filtro de UN a un query de Lead.
 
     Política: leads con marca_interes vacío/NULL siguen visibles
@@ -72,6 +72,10 @@ def filtrar_leads_por_un(query, lead_model, un):
     FEAT-2026-08-25: un lead puede tener varias unidades en juego
     (marcas_interes). Basta con que UNA de ellas caiga en la UN buscada
     para que aparezca: un lead de Aromatex+Pestex se ve en las dos vistas.
+
+    FIX-2026-11-30: propios_de (usuario_id) hace que los leads asignados a
+    esa persona se vean aunque sean de otra unidad. Un Super Admin Aromatex
+    daba de alta un lead de Pestex y dejaba de verlo, aunque fuera suyo.
     """
     if not un or not es_un_valida(un):
         return query
@@ -80,12 +84,15 @@ def filtrar_leads_por_un(query, lead_model, un):
     # marcas_interes se guarda YA normalizado a UN canónicas (ver
     # normalizar_marcas), así que aquí basta una comparación exacta. Nada de
     # adivinar mayúsculas.
-    return query.filter(or_(
+    condiciones = [
         lead_model.marca_interes.is_(None),
         lead_model.marca_interes == "",
         func.lower(lead_model.marca_interes).in_(aliases),
         lead_model.marcas_interes.any(canon),
-    ))
+    ]
+    if propios_de:
+        condiciones.append(lead_model.usuario_asignado_id == propios_de)
+    return query.filter(or_(*condiciones))
 
 
 def normalizar_marcas(valores):

@@ -1039,9 +1039,10 @@ def create_app():
         # Sin esto, recargar la página mostraba TODOS los leads aunque el
         # selector UN del sidebar dijera 'Pestex'.
         from un_filter import filtrar_leads_por_un
-        from blueprints.auth import effective_un_from_request
+        from blueprints.auth import effective_un_from_request, propios_fuera_de_alcance
         effective_un = effective_un_from_request(request.args.get("un"))
-        q = filtrar_leads_por_un(q, Lead, effective_un)
+        q = filtrar_leads_por_un(q, Lead, effective_un,
+                                 propios_de=propios_fuera_de_alcance())
 
         # Lista de vendedores para el dropdown (solo admins lo usan)
         vendedores_list = []

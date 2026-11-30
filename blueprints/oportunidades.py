@@ -24,7 +24,7 @@ oportunidades_bp = Blueprint("oportunidades", __name__)
 def enforce_opportunity_access():
     """Apply owner and unit access to every individual operation and payload."""
     from blueprints.auth import (is_commercial_read_role, allowed_units_for_role,
-                                 rol_norm)
+                                 rol_norm, es_lead_propio)
     from un_filter import normalizar_un
     uid = _current_user_id()
     if not is_commercial_read_role() and not uid:
@@ -45,7 +45,8 @@ def enforce_opportunity_access():
         lead = db.session.get(Lead, lead_id)
         if not lead or (not is_commercial_read_role() and str(lead.usuario_asignado_id) != str(uid)):
             return jsonify({"error": "Lead no encontrado"}), 404
-        if allowed and normalizar_un(lead.marca_interes) not in allowed:
+        # FIX-2026-11-30: su propio lead lo trabaja aunque sea de otra unidad.
+        if allowed and not es_lead_propio(lead) and normalizar_un(lead.marca_interes) not in allowed:
             return jsonify({"error": "No autorizado para esta unidad"}), 403
     if request.method in ("POST", "PATCH"):
         if "propietario_id" in data and not is_commercial_read_role() and str(data["propietario_id"]) != str(uid):

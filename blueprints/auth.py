@@ -130,6 +130,25 @@ def allowed_units_for_role(role=None):
     return ROLE_UN_SCOPE.get(rol_norm(role))
 
 
+def propios_fuera_de_alcance():
+    """usuario_id cuyos leads se muestran aunque caigan fuera de su unidad.
+
+    FIX-2026-11-30: solo para roles acotados por UN. Su alcance no puede
+    esconderles lo que tienen asignado: lo daban de alta, lo editaban y
+    desaparecía de su pipe. Un filtro de UN que alguien elige a mano sí
+    sigue filtrando todo.
+    """
+    if allowed_units_for_role():
+        return session.get("usuario_id")
+    return None
+
+
+def es_lead_propio(lead):
+    uid = session.get("usuario_id")
+    return bool(uid and lead is not None and lead.usuario_asignado_id
+                and str(lead.usuario_asignado_id) == str(uid))
+
+
 def effective_un_from_request(requested_un=None):
     """UN efectiva para filtrar datos según el rol de sesión.
 
