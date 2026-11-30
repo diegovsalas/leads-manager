@@ -11,6 +11,7 @@ from flask import Blueprint, request, jsonify, session, Response
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 
+from actividad import log_actividad
 from extensions import db
 from models import Account, Contact, Lead, Oportunidad, CSAccount, Cotizacion
 
@@ -227,14 +228,24 @@ def update_account(account_id):
 
 @accounts_bp.route("/<uuid:account_id>", methods=["DELETE"])
 def delete_account(account_id):
+    # FIX-2026-11-30: borrar solo gerencia/dirección, y queda en la bitácora.
+    from blueprints.auth import guardia_eliminar
+    bloqueo = guardia_eliminar("empresas")
+    if bloqueo:
+        return bloqueo
     acc = db.session.get(Account, account_id)
     if not acc:
         return jsonify({"error": "Account no encontrada"}), 404
+    n_leads = Lead.query.filter(Lead.account_id == acc.id).count()
+    detalle = (f"Empresa eliminada: {acc.nombre} · {acc.client_id or 'sin ID'} · "
+               f"RFC {acc.rfc or '—'} · {len(acc.contacts)} contactos · "
+               f"{n_leads} leads desvinculados")
     # Detach FKs en Leads y Oportunidades antes de eliminar (suave)
     Lead.query.filter(Lead.account_id == acc.id).update({"account_id": None}, synchronize_session=False)
     Oportunidad.query.filter(Oportunidad.account_id == acc.id).update({"account_id": None}, synchronize_session=False)
     db.session.delete(acc)
     db.session.commit()
+    log_actividad("eliminar", "empresa", account_id, detalle)
     return jsonify({"ok": True})
 
 
@@ -498,11 +509,21 @@ def update_contact(contact_id):
 
 @contacts_bp.route("/<uuid:contact_id>", methods=["DELETE"])
 def delete_contact(contact_id):
+    # FIX-2026-11-30: borrar solo gerencia/dirección, y queda en la bitácora
+    # con lo necesario para volver a darlo de alta.
+    from blueprints.auth import guardia_eliminar
+    bloqueo = guardia_eliminar("contactos")
+    if bloqueo:
+        return bloqueo
     c = db.session.get(Contact, contact_id)
     if not c:
         return jsonify({"error": "Contact no encontrado"}), 404
+    detalle = (f"Contacto eliminado: {c.nombre_completo} · {c.puesto or 'sin puesto'} · "
+               f"{c.email or 'sin correo'} · tel {c.telefono or '—'} · "
+               f"empresa {c.account.nombre if c.account else '—'}")
     Lead.query.filter(Lead.contact_id == c.id).update({"contact_id": None}, synchronize_session=False)
     Oportunidad.query.filter(Oportunidad.contact_id == c.id).update({"contact_id": None}, synchronize_session=False)
     db.session.delete(c)
     db.session.commit()
+    log_actividad("eliminar", "contacto", contact_id, detalle)
     return jsonify({"ok": True})

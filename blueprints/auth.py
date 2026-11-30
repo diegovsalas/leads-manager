@@ -80,6 +80,24 @@ def is_commercial_read_role(role=None):
     return rol_norm(role) in COMMERCIAL_READ_ROLES
 
 
+# FIX-2026-11-30: borrar leads, contactos y empresas no se deshace. Hasta
+# ahora cualquier usuario con sesión podía hacerlo. Queda para dirección y
+# gerencia; revision_comercial solo lee, así que no entra.
+ELIMINAR_ROLES = ADMIN_ROLES | {"gerente_comercial_aromatex"}
+
+
+def puede_eliminar(role=None):
+    return rol_norm(role) in ELIMINAR_ROLES
+
+
+def guardia_eliminar(que="registros"):
+    """403 si quien llama no puede borrar. None si sí puede."""
+    if not puede_eliminar():
+        return jsonify({"error": f"Solo un gerente o admin puede eliminar {que}. "
+                                 "Pídeselo a tu gerente."}), 403
+    return None
+
+
 def is_sistema_role(role=None):
     """¿Puede ver pantallas de infraestructura (costos, proyecto, integraciones)?"""
     return rol_norm(role) in SISTEMA_ROLES

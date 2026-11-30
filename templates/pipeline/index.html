@@ -2731,7 +2731,7 @@ fbq('track','PageView');
     <button class="btn btn-filled" onclick="closeLeadPanel();abrirChat(document.getElementById('lp-id').value,document.getElementById('lp-nombre').textContent,document.getElementById('lp-telefono').textContent)">Chat</button>
     <button class="btn btn-blue" onclick="closeLeadPanel();abrirCotizacion(document.getElementById('lp-id').value)">Cotizar</button>
     <button class="btn" onclick="editLeadFromPanel()">Editar</button>
-    <button class="btn" onclick="deleteLeadFromPanel()" style="color:var(--red);border-color:var(--red-bg);">Eliminar</button>
+    <button class="btn" id="lp-delete-btn" onclick="deleteLeadFromPanel()" style="display:none;color:var(--red);border-color:var(--red-bg);">Eliminar</button>
     <span style="margin-left:auto;font-size:11px;color:var(--text3);" id="lp-lead-id-display"></span>
   </div>
 </div>
@@ -4926,7 +4926,8 @@ async function lpClearEmpresa(){
   try{
     const r=await fetch('/api/leads/'+leadId,{
       method:'PUT',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({account_id:null,empresa_nombre:null})
+      // FIX-2026-11-30: el backend ya no desvincula por un null suelto.
+      body:JSON.stringify({account_id:null,empresa_nombre:null,desvincular_empresa:true})
     });
     if(!r.ok){const e=await r.json();throw new Error(e.error||'Error');}
     _nlToast('Desvinculada');
@@ -5535,6 +5536,9 @@ async function abrirLeadPanel(id){
     if(!r.ok){showToast('Lead no disponible','El lead no existe o ya no está asignado a tu usuario.');return;}
     const l=await r.json();
     document.getElementById('lp-id').value=l.id;
+    // FIX-2026-11-30: Eliminar solo para gerencia/dirección, y nunca un trato ganado.
+    _nlLoadMe().then(me=>{document.getElementById('lp-delete-btn').style.display=
+      (me.puede_eliminar && l.etapa_pipeline!=='Cerrado Ganado')?'':'none';});
     document.getElementById('lp-lead-id-display').textContent='ID: '+l.id.substring(0,8)+'...';
     document.getElementById('lp-nombre').textContent=l.nombre||'Sin nombre';
     document.getElementById('lp-telefono').textContent=l.telefono||'';
@@ -7953,7 +7957,9 @@ function openAccountModal(acc){
   document.getElementById('acc-name-label').textContent='Nombre legal *';
   document.getElementById('acc-extra-fields').open=true;
   document.getElementById('acc-extra-summary').style.display='none';
-  document.getElementById('acc-delete-btn').style.display=acc?'':'none';
+  // FIX-2026-11-30: Eliminar solo a quien el backend se lo permite.
+  document.getElementById('acc-delete-btn').style.display='none';
+  if(acc) _nlLoadMe().then(me=>{document.getElementById('acc-delete-btn').style.display=me.puede_eliminar?'':'none';});
   ['acc-client-id','acc-nombre','acc-comercial','acc-rfc','acc-industria','acc-sucursales','acc-estado-input','acc-ciudad','acc-telefono','acc-website','acc-notas','acc-c-nombre','acc-c-puesto','acc-c-telefono','acc-c-email'].forEach(id=>document.getElementById(id).value='');
   // La sección de contacto principal solo tiene sentido al crear (al editar usás el módulo Contactos)
   const cSec=document.getElementById('acc-contact-section');
@@ -8123,7 +8129,9 @@ async function loadContacts(){
 function openContactModal(c){
   _conEditing=c||null;
   document.getElementById('con-modal-title').textContent=c?'Editar contacto':'Nuevo contacto';
-  document.getElementById('con-delete-btn').style.display=c?'':'none';
+  // FIX-2026-11-30: Eliminar solo a quien el backend se lo permite.
+  document.getElementById('con-delete-btn').style.display='none';
+  if(c) _nlLoadMe().then(me=>{document.getElementById('con-delete-btn').style.display=me.puede_eliminar?'':'none';});
   ['con-nombre','con-apellido','con-email','con-telefono','con-puesto','con-departamento','con-linkedin','con-empresa','con-account-id'].forEach(id=>document.getElementById(id).value='');
   document.getElementById('con-primary').checked=false;
   document.getElementById('con-empresa-list').style.display='none';
@@ -8351,9 +8359,12 @@ async function openLeadModal(leadToEdit){
     p.onclick=()=>{p.parentElement.querySelectorAll('.nl-pill').forEach(x=>x.classList.remove('active'));p.classList.add('active');};
   });
   // Industria + tamaño desde la API ya cargada
+  // FIX-2026-11-30: se espera a las opciones antes de prellenar. Antes la
+  // primera edición de la sesión prellenaba los selects aún vacíos: el
+  // tamaño se guardaba en null y la industria pedía volver a elegirse.
   const indSel=document.getElementById('nl-industria'),tamSel=document.getElementById('nl-tamano');
   if(indSel.children.length<=1){
-    fetch('/api/leads/icp-opciones').then(r=>{
+    await fetch('/api/leads/icp-opciones').then(r=>{
       if(!r.ok) throw new Error('HTTP '+r.status);
       return r.json();
     }).then(d=>{
@@ -8379,26 +8390,45 @@ async function openLeadModal(leadToEdit){
     document.getElementById('nl-email').value = l.email || '';
     document.getElementById('nl-nombre').value = l.nombre || '';
     // Empresa linkeada
-    if(l.account_id && l.empresa_nombre){
-      document.getElementById('nl-empresa').value = l.empresa_nombre;
-      document.getElementById('nl-account-id').value = l.account_id;
+    // FIX-2026-11-30: el vínculo se precarga siempre que exista, aunque el
+    // lead no traiga empresa_nombre. Antes solo se precargaba con los dos, y
+    // al guardar se mandaba account_id=null: el lead perdía su empresa.
+    document.getElementById('nl-empresa').value = l.empresa_nombre || '';
+    document.getElementById('nl-account-id').value = l.account_id || '';
+    window._nlLastPickedEmpresaName = l.empresa_nombre || '';
+    if(l.account_id){
       document.getElementById('nl-b2c').checked = false;
       document.getElementById('nl-empresa-row').style.display = '';
-    }else if(l.empresa_nombre){
-      document.getElementById('nl-empresa').value = l.empresa_nombre;
-      document.getElementById('nl-account-id').value = '';
-    }else{
-      document.getElementById('nl-empresa').value = '';
-      document.getElementById('nl-account-id').value = '';
+      if(!l.empresa_nombre){
+        // Se muestra el nombre de la cuenta. No cuenta como cambio: el
+        // diff de abajo compara contra el lead, y empresa_nombre solo se
+        // manda si quien edita la escribe a mano.
+        const acc = await _api('/api/accounts/'+l.account_id);
+        if(acc && acc.nombre && _nlEditingLead===l){
+          document.getElementById('nl-empresa').value = acc.nombre;
+          window._nlLastPickedEmpresaName = acc.nombre;
+          l._empresa_de_cuenta = acc.nombre;
+        }
+      }
     }
-    if(l.estado_cliente) document.getElementById('nl-estado').value = l.estado_cliente;
+    // Un valor que no está en el catálogo (ej. el estado como lo escribió el
+    // bot) se agrega como opción: si no, el select queda vacío y se pierde.
+    const _nlSetSel=(id,v)=>{
+      if(!v) return;
+      const sel=document.getElementById(id);
+      if(![...sel.options].some(o=>o.value===v)){
+        const o=document.createElement('option');o.value=v;o.textContent=v;sel.appendChild(o);
+      }
+      sel.value=v;
+    };
+    _nlSetSel('nl-estado', l.estado_cliente);
     if(l.num_sucursales) document.getElementById('nl-sucursales').value = l.num_sucursales;
-    if(l.tipo_industria) document.getElementById('nl-industria').value = l.tipo_industria;
-    if(l.tamano_empresa) document.getElementById('nl-tamano').value = l.tamano_empresa;
+    _nlSetSel('nl-industria', l.tipo_industria);
+    _nlSetSel('nl-tamano', l.tamano_empresa);
     if(l.cantidad_productos) document.getElementById('nl-cantidad').value = l.cantidad_productos;
     if(l.precio_unitario) document.getElementById('nl-precio').value = l.precio_unitario;
     if(l.valor_estimado) document.getElementById('nl-valor-estimado').value = l.valor_estimado;
-    if(l.tipo_cliente) document.getElementById('nl-tipo-cliente').value = l.tipo_cliente;
+    _nlSetSel('nl-tipo-cliente', l.tipo_cliente);
     document.getElementById('nl-notas').value = l.notas || '';
     // Unidades: se marcan todas las que trae el lead, no solo la dueña.
     const suyas = (l.marcas_interes && l.marcas_interes.length)
@@ -8439,6 +8469,25 @@ async function openLeadModal(leadToEdit){
   // Reset ICP badge
   _nlUpdateIcp();
   setTimeout(()=>document.getElementById(_nlEditingLead?'nl-nombre':'nl-phone').focus(),50);
+}
+
+// FIX-2026-11-30: campos del formulario de edición que de verdad cambiaron
+// respecto al lead cargado. Vacío y null cuentan igual; los números se
+// comparan como números ("12" y 12.0 son lo mismo).
+function _nlSoloCambios(body,l){
+  const NUM=['num_sucursales','cantidad_productos','precio_unitario','valor_estimado'];
+  const vacio=v=>v===undefined||v===null||(typeof v==='string'&&!v.trim());
+  const txt=v=>vacio(v)?null:(Array.isArray(v)?JSON.stringify(v):String(v).trim());
+  const num=v=>vacio(v)?null:Number(v);
+  const out={};
+  for(const k of Object.keys(body)){
+    const a=body[k], b=l[k];
+    // El nombre que se mostró desde la cuenta no es un cambio del lead.
+    if(k==='empresa_nombre' && l._empresa_de_cuenta && txt(a)===l._empresa_de_cuenta && vacio(b)) continue;
+    if(NUM.includes(k) ? num(a)===num(b) : txt(a)===txt(b)) continue;
+    out[k]=a;
+  }
+  return out;
 }
 
 // FIX-2026-06-23: detecta si el form tiene contenido para evitar pérdida accidental
@@ -8770,9 +8819,20 @@ async function nlSubmit(mode){
       // PUT — modo edición. No mandamos etapa (se cambia por drag) ni teléfono (read-only).
       delete body.telefono;
       delete body.etapa_pipeline;
+      // FIX-2026-11-30: solo se manda lo que cambió. Mandar el formulario
+      // completo pisaba con null todo lo que no alcanzó a precargarse.
+      const cambios=_nlSoloCambios(body,_nlEditingLead);
+      // Marcar "Persona física (B2C)" es la forma explícita de quitar la empresa.
+      if(isB2C && (_nlEditingLead.account_id || _nlEditingLead.empresa_nombre))
+        cambios.desvincular_empresa=true;
+      if(!Object.keys(cambios).length){
+        _nlToast('Sin cambios');
+        closeLeadModal(true);
+        return;
+      }
       r=await fetch('/api/leads/'+_nlEditingLead.id,{method:'PUT',
         headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(body),
+        body:JSON.stringify(cambios),
         signal:_ctrl.signal});
       if(!r.ok){
         // Detectar sesión expirada para dar mensaje específico

@@ -589,6 +589,7 @@ def me():
     # así que Developer y los Super Admin segmentados no contaban como admin
     # y el modal les escondía opciones que sí les tocan.
     from blueprints.auth import is_admin_role, get_vendedor_filter
+    from blueprints.auth import puede_eliminar as _puede_eliminar
     is_admin = is_admin_role()
 
     # Un admin da de alta leads de cualquier unidad, no solo de las suyas.
@@ -615,6 +616,9 @@ def me():
         # Misma regla que bloqueo_cambio_de_marcas; el modal la usa para no
         # ofrecer quitar una unidad que el backend va a rechazar.
         "puede_quitar_unidades": get_vendedor_filter() is None,
+        # FIX-2026-11-30: el pipe esconde los botones de Eliminar a quien
+        # el backend se los va a rechazar.
+        "puede_eliminar": _puede_eliminar(),
     })
 
 
@@ -713,6 +717,18 @@ def actualizar_lead(lead_id):
         return jsonify({"error": "Lead no encontrado"}), 404
 
     data = request.get_json() or {}
+
+    # FIX-2026-11-30: un PUT nunca desvincula la empresa por omisión. El
+    # modal de edición mandaba account_id=null cuando no alcanzaba a
+    # precargarlo (lead vinculado pero sin empresa_nombre, o al tocar la caja
+    # de empresa), y el lead perdía su empresa y sus contactos sin que nadie
+    # lo pidiera. Quitarla es una acción explícita: desvincular_empresa=true.
+    if not data.get("desvincular_empresa"):
+        if "account_id" in data and data["account_id"] in (None, "") and lead.account_id:
+            data.pop("account_id")
+        if ("empresa_nombre" in data and not str(data["empresa_nombre"] or "").strip()
+                and lead.empresa_nombre):
+            data.pop("empresa_nombre")
 
     # Validar UUIDs antes de asignar para no romper la query
     for uuid_field in ("account_id", "contact_id"):
@@ -866,13 +882,40 @@ def eliminar_lead(lead_id):
     from sqlalchemy.exc import IntegrityError, SQLAlchemyError
     from flask import current_app
     import traceback
+    from blueprints.auth import guardia_eliminar, is_full_access_role
+    bloqueo = guardia_eliminar("leads")
+    if bloqueo:
+        return bloqueo
     lead = db.session.get(Lead, lead_id)
     if not lead:
         return jsonify({"error": "Lead no encontrado"}), 404
 
+    # FIX-2026-11-30: un trato ganado no se borra. Borrarlo se llevaba sus
+    # respaldos de cierre (cierre_evidencias va en CASCADE) y dejaba la venta
+    # huérfana, con la comisión ya contada. Solo Developer/Super Admin, para
+    # limpiar pruebas.
+    from models import Sale
+    tiene_venta = (lead.etapa_pipeline == EtapaPipeline.CIERRE_GANADO
+                   or Sale.query.filter(Sale.lead_id == lead.id).first() is not None)
+    if tiene_venta and not is_full_access_role():
+        return jsonify({"error": "Este lead ya tiene una venta: no se puede eliminar. "
+                                 "Si fue un error, pide a dirección que lo revise."}), 409
+
     lead_nombre = lead.nombre or "(sin nombre)"
     lid_str = str(lead_id)
     meta_lid = lead.meta_lead_id  # Capturar antes del delete
+    # FIX-2026-11-30: la bitácora guardaba solo el nombre, y un lead borrado
+    # no se podía reconstruir. Ahora se guarda lo esencial para rehacerlo.
+    vendedor = lead.usuario_asignado.nombre if lead.usuario_asignado else "sin asignar"
+    marcas = ", ".join(lead.marcas_interes or ([lead.marca_interes] if lead.marca_interes else [])) or "—"
+    detalle_borrado = (
+        f"Lead eliminado: {lead_nombre} · tel {lead.telefono or '—'} · "
+        f"{lead.email or 'sin correo'} · empresa {lead.empresa_nombre or '—'}"
+        f"{f' (cuenta {lead.account_id})' if lead.account_id else ''} · "
+        f"{lead.etapa_pipeline.value} · UN {marcas} · vendedor {vendedor} · "
+        f"creado {lead.fecha_creacion:%Y-%m-%d}"
+        f"{f' · notas: {lead.notas[:300]}' if lead.notas else ''}"
+    )
 
     # BUGFIX 24-jun-2026: si el lead vino de Meta, registrar el meta_lead_id
     # en meta_leads_dismissed para que el polling no lo recree en el siguiente
@@ -928,35 +971,40 @@ def eliminar_lead(lead_id):
 
     cleanups_done = []
     cleanups_skipped = []
-    for child_table, child_col, is_nullable in fks:
-        if is_nullable == "YES":
-            sql = f'UPDATE "{child_table}" SET "{child_col}" = NULL WHERE "{child_col}" = :id'
-            label = f"NULL {child_table}.{child_col}"
-        else:
-            sql = f'DELETE FROM "{child_table}" WHERE "{child_col}" = :id'
-            label = f"DEL {child_table}"
-
-        # Cada cleanup en su propia conexión: si falla, no envenena la
-        # sesión principal (evita PendingRollbackError - SQLAlchemy f405).
-        try:
-            with db.engine.begin() as conn:
-                conn.execute(text(sql), {"id": lid_str})
-            cleanups_done.append(label)
-        except SQLAlchemyError as e:
-            err_msg = str(getattr(e, "orig", e))[:120]
-            current_app.logger.warning("[delete-lead] skip %s: %s", label, err_msg)
-            cleanups_skipped.append(f"{label} ({err_msg[:50]})")
 
     # Expirar la session para que no intente walking de relationships
     # con tablas que tienen schema drift (ej. conversaciones sin lead_id/id).
+    # Se cierra también su transacción: si no, el DELETE de abajo esperaría
+    # a una sesión que ya no va a hacer nada.
     db.session.expunge_all()
+    db.session.rollback()
 
-    # Delete final del lead via RAW SQL en conexión fresca.
-    # Evita que el ORM walke relaciones (Lead.conversaciones lazy=dynamic)
-    # y dispare SELECT internos que rompen por columnas inexistentes
-    # en tablas con schema drift (SQLAlchemy f405 / UndefinedColumn).
+    # FIX-2026-11-30: limpieza y borrado van en UNA transacción. Antes cada
+    # limpieza se confirmaba por separado: si el DELETE final fallaba, los
+    # mensajes y cotizaciones del lead ya se habían borrado y el lead seguía
+    # ahí. Cada limpieza va en su savepoint, así una tabla con schema drift
+    # se salta sin envenenar las demás (lo que antes resolvía abrir una
+    # conexión por limpieza).
+    #
+    # Delete final del lead via RAW SQL: evita que el ORM walke relaciones
+    # (Lead.conversaciones lazy=dynamic) y rompa por columnas inexistentes.
     try:
         with db.engine.begin() as conn:
+            for child_table, child_col, is_nullable in fks:
+                if is_nullable == "YES":
+                    sql = f'UPDATE "{child_table}" SET "{child_col}" = NULL WHERE "{child_col}" = :id'
+                    label = f"NULL {child_table}.{child_col}"
+                else:
+                    sql = f'DELETE FROM "{child_table}" WHERE "{child_col}" = :id'
+                    label = f"DEL {child_table}"
+                try:
+                    with conn.begin_nested():
+                        conn.execute(text(sql), {"id": lid_str})
+                    cleanups_done.append(label)
+                except SQLAlchemyError as e:
+                    err_msg = str(getattr(e, "orig", e))[:120]
+                    current_app.logger.warning("[delete-lead] skip %s: %s", label, err_msg)
+                    cleanups_skipped.append(f"{label} ({err_msg[:50]})")
             result = conn.execute(
                 text("DELETE FROM leads WHERE id = :id"),
                 {"id": lid_str},
@@ -986,7 +1034,7 @@ def eliminar_lead(lead_id):
         }), 500
 
     try:
-        log_actividad("eliminar", "lead", None, f"Lead eliminado: {lead_nombre}")
+        log_actividad("eliminar", "lead", lead_id, detalle_borrado)
     except Exception:
         pass
     return jsonify({
