@@ -6025,6 +6025,7 @@ function _vendedorRol(v){
 }
 
 let _metasMap = {};
+let _metasError = null;
 
 async function loadVendedores(){
   try{
@@ -6034,11 +6035,23 @@ async function loadVendedores(){
     // Load metas if admin
     let metas=[];
     const metasMes=document.getElementById('metas-mes')?.value||'';
+    // FIX-2026-12-03: si el resumen no carga, se dice. Antes el error se
+    // tragaba y la tabla salía con todas las metas en 0: parecía que se
+    // habían borrado aunque estuvieran guardadas.
+    _metasError=null;
     if(IS_ADMIN){
       try{
         const mr=await fetch('/api/metas/resumen-equipo'+(metasMes?'?mes='+metasMes:''));
-        metas=await mr.json();
-      }catch{}
+        const d=await mr.json().catch(()=>null);
+        if(!mr.ok || !Array.isArray(d))
+          throw new Error((d&&d.error)||('HTTP '+mr.status));
+        metas=d;
+      }catch(e){
+        _metasError=e.message||'error';
+        console.error('[metas] resumen-equipo:',e);
+        showToast('No se pudieron cargar las metas',
+          'Lo guardado no se perdió. Recarga la página; si sigue, avisa a Diego ('+_metasError.slice(0,80)+').');
+      }
     }
     _metasMap={};
     metas.forEach(m=>{_metasMap[m.usuario_id]=m;});
@@ -6126,8 +6139,15 @@ function renderVendedoresTabla(){
     const showMetrics = rol === 'Vendedor';
     function metaCell(field, valor){
       if(!showMetrics) return `<td style="color:var(--text3);font-size:12px;">—</td>`;
+      // FIX-2026-12-03: sin metas cargadas no se ofrece una casilla en 0:
+      // invitaría a capturar encima de lo que sí está guardado.
+      if(IS_ADMIN && _metasError){
+        return `<td style="color:var(--red);font-size:12px;" title="No se pudieron cargar las metas">⚠ sin cargar</td>`;
+      }
       if(IS_ADMIN){
-        return `<td><input type="number" value="${valor||''}" placeholder="0" style="width:90px;padding:3px 6px;border:1px solid var(--border);border-radius:var(--r);font-size:13px;font-family:var(--mono);text-align:right;" onchange="saveMeta('${v.id}','${field}',this.value)"/></td>`;
+        // Texto y no number: así se puede escribir "$50,000" o "50,000",
+        // que un campo numérico entregaba vacío y se guardaba como "sin meta".
+        return `<td><input type="text" inputmode="decimal" value="${valor?_fmtMetaInput(valor):''}" data-prev="${valor||0}" placeholder="0" style="width:90px;padding:3px 6px;border:1px solid var(--border);border-radius:var(--r);font-size:13px;font-family:var(--mono);text-align:right;" onchange="saveMeta('${v.id}','${field}',this.value,this)"/></td>`;
       }
       return `<td style="font-family:var(--mono);font-size:13px;">${valor>0?fmt$(valor):'-'}</td>`;
     }
@@ -6135,9 +6155,9 @@ function renderVendedoresTabla(){
       if(!showMetrics) return `<td style="color:var(--text3);">—</td>`;
       return `<td style="font-family:var(--mono);font-size:13px;color:var(--green);">${fmt$(valor)}</td>`;
     }
-    function pctCell(pct, color){
+    function pctCell(pct, color, field){
       if(!showMetrics) return `<td style="color:var(--text3);">—</td>`;
-      return `<td style="font-size:12px;font-weight:600;color:${color};white-space:nowrap;">${pct}%</td>`;
+      return `<td id="meta-pct-${v.id}-${field}" style="font-size:12px;font-weight:600;color:${color};white-space:nowrap;">${pct}%</td>`;
     }
 
     const baja = _esBaja(v);
@@ -6169,10 +6189,10 @@ function renderVendedoresTabla(){
       <td>${turno}</td>
       ${metaCell('meta_recurrente_mxn', mRec)}
       ${ventaCell(vRec)}
-      ${pctCell(pRec, colorRec)}
+      ${pctCell(pRec, colorRec, 'meta_recurrente_mxn')}
       ${metaCell('meta_eventual_mxn', mEv)}
       ${ventaCell(vEv)}
-      ${pctCell(pEv, colorEv)}
+      ${pctCell(pEv, colorEv, 'meta_eventual_mxn')}
       <td>${accionesCell}</td>
     </tr>`;
   });
@@ -6208,32 +6228,61 @@ async function copiarMetasMesAnterior(btn){
   }
 }
 
-async function saveMeta(usuarioId, field, val){
-  const monto=parseFloat(val);
-  // val vacío o 0 = limpiar la meta (el backend lo trata como null)
+// FIX-2026-12-03: "$50,000", "50,000" y "50000" son lo mismo. Devuelve
+// null si no se entiende (en vez de 0, que borraba la meta sin avisar).
+function _parseMonto(txt){
+  const t=String(txt??'').replace(/[$\s,]/g,'');
+  if(t==='') return 0;
+  if(!/^\d+(\.\d+)?$/.test(t)) return null;
+  return parseFloat(t);
+}
+function _fmtMetaInput(n){ return Number(n).toLocaleString('es-MX',{maximumFractionDigits:2}); }
+
+async function saveMeta(usuarioId, field, val, input){
+  const monto=_parseMonto(val);
+  const prev=input ? parseFloat(input.dataset.prev||'0') : 0;
+  if(monto===null){
+    showToast('Cifra no válida','Escribe solo el monto, por ejemplo 50000 o $50,000. No se guardó nada.');
+    if(input) input.value = prev ? _fmtMetaInput(prev) : '';
+    return;
+  }
+  // Vaciar la casilla quita la meta: se pregunta, porque no tiene vuelta.
+  if(monto===0 && prev>0 && !confirm('¿Quitar la meta de este vendedor?')){
+    if(input) input.value=_fmtMetaInput(prev);
+    return;
+  }
   const mes=document.getElementById('metas-mes')?.value||'';
   const payload={usuario_id:usuarioId, mes:mes||undefined};
-  payload[field] = (!val || isNaN(monto)) ? 0 : monto;
-  console.log('[saveMeta] payload:', payload);
+  payload[field] = monto;
   try{
     const r = await fetch('/api/metas/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     const respText = await r.text();
     let respJson = null;
     try{ respJson = JSON.parse(respText); }catch{}
-    console.log('[saveMeta] response', r.status, respJson || respText);
     if(!r.ok){
       const msg = (respJson && respJson.error) ? respJson.error : respText.slice(0,120);
       throw new Error('HTTP '+r.status+': '+msg);
     }
     const label = field==='meta_recurrente_mxn'?'🔁 Recurrente':'📅 Eventual';
     showToast('Meta guardada', label+' = '+(monto>0?fmt$(monto):'(sin meta)'));
-    // FIX-2026-06-25: refrescar la tabla para que el % se recalcule contra
-    // la nueva meta. Antes la tabla quedaba en su snapshot de page-load y
-    // el % seguía mostrando 0% aunque hubiera ventas + meta.
-    loadVendedores();
+    // FIX-2026-12-03: solo se actualiza esta fila. Antes se recargaba la
+    // tabla entera y, si para entonces ya estabas escribiendo en otra
+    // casilla, lo que llevabas se perdía sin guardarse.
+    if(input){ input.dataset.prev=monto; input.value = monto ? _fmtMetaInput(monto) : ''; }
+    const m=_metasMap[usuarioId]||(_metasMap[usuarioId]={usuario_id:usuarioId});
+    m[field]=monto;
+    const ventas = field==='meta_recurrente_mxn' ? (m.ventas_recurrente||0) : (m.ventas_eventual||0);
+    const pct = monto>0 ? Math.round(ventas/monto*1000)/10 : 0;
+    if(field==='meta_recurrente_mxn') m.pct_recurrente=pct; else m.pct_eventual=pct;
+    const cell=document.getElementById('meta-pct-'+usuarioId+'-'+field);
+    if(cell){
+      cell.textContent=pct+'%';
+      cell.style.color = pct>=80?'var(--green)':pct>=50?'var(--amber)':'var(--red)';
+    }
   }catch(e){
     console.error('[saveMeta] error:', e);
-    showToast('Error', (e.message||'No se pudo guardar').slice(0,140));
+    showToast('No se guardó la meta', (e.message||'No se pudo guardar').slice(0,140));
+    if(input) input.value = prev ? _fmtMetaInput(prev) : '';
   }
 }
 

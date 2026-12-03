@@ -8,6 +8,7 @@ FEAT-2026-06-25: dos metas separadas por tipo_venta del lead (Recurrente / Event
 from datetime import date
 from flask import Blueprint, request, jsonify, session
 from sqlalchemy import func
+from actividad import log_actividad
 from extensions import db
 from models import MetaVendedor, Usuario, Lead, EtapaPipeline
 from blueprints.auth import require_role, get_vendedor_filter
@@ -51,6 +52,15 @@ def _calcular_ventas(usuario_id, mes, tipo_venta=None):
         q = q.filter(Lead.tipo_venta == tipo_venta)
 
     return float(q.scalar() or 0)
+
+
+def _fmt_meta(v):
+    return f"${float(v):,.0f}" if v else "sin meta"
+
+
+_ETIQUETA_META = {"meta_recurrente_mxn": "recurrente",
+                  "meta_eventual_mxn": "eventual",
+                  "meta_mxn": "total"}
 
 
 def _calc_pct(ventas, meta):
@@ -133,6 +143,9 @@ def crear_o_actualizar_meta():
             db.session.add(meta)
 
         step = "apply_montos"
+        # FIX-2026-12-03: quién cambió qué meta queda en la bitácora. Antes no
+        # quedaba rastro y "se borraron mis metas" no se podía revisar.
+        antes = {k: getattr(meta, k) for k in montos_enviados}
         for k, v in montos_enviados.items():
             # Permitir limpiar la meta enviando 0/null
             if v in (None, "", 0, "0"):
@@ -145,6 +158,12 @@ def crear_o_actualizar_meta():
 
         step = "commit"
         db.session.commit()
+        cambios = [f"{_ETIQUETA_META[k]} {_fmt_meta(antes[k])} → {_fmt_meta(getattr(meta, k))}"
+                   for k in montos_enviados
+                   if (antes[k] or 0) != (getattr(meta, k) or 0)]
+        if cambios:
+            log_actividad("editar", "meta", meta.id,
+                          f"Meta {mes} de {usuario.nombre}: " + ", ".join(cambios))
         return jsonify(meta.to_dict()), 201
 
     except Exception as e:
@@ -219,6 +238,10 @@ def copiar_metas():
         copiadas += 1
 
     db.session.commit()
+    if copiadas:
+        log_actividad("crear", "meta", None,
+                      f"Metas copiadas de {mes_origen} a {mes_destino}: {copiadas} vendedores"
+                      + (" (sobrescribiendo)" if sobrescribir else ""))
     return jsonify({
         "ok": True,
         "mes_origen": mes_origen,
