@@ -3023,6 +3023,7 @@ fbq('track','PageView');
   }
 </style>
 
+{% if config.CHAT_AI_ACTIVO %}
 <button id="ai-fab" onclick="toggleAiChat()" title="Asistente IA">🤖</button>
 
 <div id="ai-chat-panel">
@@ -3049,6 +3050,7 @@ fbq('track','PageView');
     <button onclick="askAi('Exporta mis leads activos a Excel')">Exportar</button>
   </div>
 </div>
+{% endif %}
 
 <script>
 const NAV_ANGOSTO=820;

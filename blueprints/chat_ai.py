@@ -23,6 +23,14 @@ from models import UserCRM
 import chat_ai_tools as tools
 
 chat_ai_bp = Blueprint("chat_ai", __name__)
+
+
+@chat_ai_bp.before_request
+def _pausa():
+    # FIX-2026-12-04: apagado con CHAT_AI_ACTIVO (sin saldo en Anthropic).
+    from flask import current_app
+    if not current_app.config.get("CHAT_AI_ACTIVO"):
+        return jsonify({"error": "El asistente de IA está pausado por ahora."}), 503
 log = logging.getLogger("chat_ai")
 
 # Dir para archivos generados (CSV/XLS). En Render usa /tmp (volátil OK).

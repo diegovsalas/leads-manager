@@ -805,6 +805,13 @@ def _run_pending_migrations(app):
             app.logger.warning("[auto-migrate] cierre_evidencias failed: %s", e)
 
 
+def _chat_ai_activo():
+    """FIX-2026-12-04: el chat del CRM se apaga con CHAT_AI_ACTIVO (por omisión
+    apagado). Se pausó porque la cuenta de Anthropic se quedó sin saldo; para
+    volver a encenderlo: CHAT_AI_ACTIVO=1 en Render."""
+    return os.getenv("CHAT_AI_ACTIVO", "0").strip().lower() in ("1", "true", "si", "sí")
+
+
 _MESES_CORTOS = ("ene", "feb", "mar", "abr", "may", "jun",
                  "jul", "ago", "sep", "oct", "nov", "dic")
 
@@ -865,6 +872,7 @@ def create_app():
     #   pierda la sesión en mitad del día laboral. PATCH-2026-06-25: subido de
     #   8h a 24h porque vendedores en sesiones cortas perdían el login.
     app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=24)
+    app.config["CHAT_AI_ACTIVO"] = _chat_ai_activo()
     app.config["SESSION_COOKIE_HTTPONLY"]    = True
     app.config["SESSION_COOKIE_SECURE"]      = os.getenv("FLASK_ENV") != "development"
     app.config["SESSION_COOKIE_SAMESITE"]    = "Lax"
