@@ -93,6 +93,11 @@ def _cadencia():
     return check_cadencia()
 
 
+def _seguimientos_diarios():
+    from seguimientos import enviar_diarios
+    return enviar_diarios()
+
+
 def _lead_notices():
     from lead_notifications import dispatch_pending
     return dispatch_pending()
@@ -233,6 +238,12 @@ TAREAS = {
     "gmail-poll": Tarea(
         _gmail_poll, "Lee los correos nuevos de los vendedores",
         "cada 5 min", ("interval", {"minutes": 5}), "GMAIL_SERVICE_ACCOUNT_JSON"),
+
+    # FEAT-2026-12-04: L-V 7:30 en México (UTC−6).
+    "seguimientos-diarios": Tarea(
+        _seguimientos_diarios, "Correo diario de seguimientos a cada vendedor",
+        "L-V 7:30 CST", ("cron", {"day_of_week": "mon-fri", "hour": 13, "minute": 30}),
+        "RESEND_API_KEY"),
 
     "cadencia": Tarea(
         _cadencia, "Seguimiento automático de leads sin respuesta",
