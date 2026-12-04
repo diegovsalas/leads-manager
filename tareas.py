@@ -98,6 +98,11 @@ def _seguimientos_diarios():
     return enviar_diarios()
 
 
+def _seguimientos_semanal():
+    from seguimientos import enviar_semanal
+    return enviar_semanal()
+
+
 def _lead_notices():
     from lead_notifications import dispatch_pending
     return dispatch_pending()
@@ -243,6 +248,12 @@ TAREAS = {
     "seguimientos-diarios": Tarea(
         _seguimientos_diarios, "Correo diario de seguimientos a cada vendedor",
         "L-V 7:30 CST", ("cron", {"day_of_week": "mon-fri", "hour": 13, "minute": 30}),
+        "RESEND_API_KEY"),
+
+    # FEAT-2026-12-04: lunes 8:00 en México (UTC−6).
+    "seguimientos-semanal": Tarea(
+        _seguimientos_semanal, "Resumen semanal de seguimientos por unidad",
+        "lunes 8:00 CST", ("cron", {"day_of_week": "mon", "hour": 14, "minute": 0}),
         "RESEND_API_KEY"),
 
     "cadencia": Tarea(

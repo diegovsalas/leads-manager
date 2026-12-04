@@ -137,3 +137,115 @@ def enviar_diarios(hoy: date | None = None, enviar=None) -> int:
             log.warning("seguimientos: no se mandó a %s: %s", cuenta.correo, e)
     log.info("seguimientos: %d correos diarios", enviados)
     return enviados
+
+
+# ─── Resumen semanal por unidad (lunes 8:00 México) ───
+#
+# Decidido por Diego (2026-12-04): cada unidad a sus responsables; nadie
+# recibe todas juntas. Café Origen va a correos configurados por variable de
+# entorno para no poner direcciones de personas en un repo público.
+DESTINO_POR_UNIDAD = {
+    "Aromatex": ("super_admin_aromatex", "super_admin_comercial", "gerente_comercial_aromatex"),
+    "Pestex": ("super_admin_pestex",),
+    "Weldex": ("super_admin",),
+    "Café Origen": "env:RESUMEN_CAFE_ORIGEN_CORREOS",
+}
+
+
+def destinatarios_semanal() -> dict:
+    """correo → unidades que le tocan (en el orden de DESTINO_POR_UNIDAD)."""
+    from blueprints.auth import rol_norm
+    cuentas = (UserCRM.query.filter(UserCRM.activo.is_(True), UserCRM.correo.isnot(None),
+                                    UserCRM.correo != "").all())
+    por_rol = {}
+    for c in cuentas:
+        rol = c.rol.value if hasattr(c.rol, "value") else str(c.rol or "")
+        por_rol.setdefault(rol_norm(rol), []).append(c.correo)
+    dest = {}
+    for unidad, quien in DESTINO_POR_UNIDAD.items():
+        if isinstance(quien, str) and quien.startswith("env:"):
+            correos = [x.strip() for x in os.getenv(quien[4:], "").split(",") if x.strip()]
+        else:
+            correos = [c for rol in quien for c in por_rol.get(rol, [])]
+        for correo in correos:
+            if unidad not in dest.setdefault(correo, []):
+                dest[correo].append(unidad)
+    return dest
+
+
+def resumen_vendedor(usuario_id, hoy: date) -> dict:
+    """Abiertos, vencidos, sin próximo paso y contactos de los últimos 7 días."""
+    from datetime import datetime, time, timedelta
+    from models import LeadContacto
+    from seguimiento_fechas import ZONA
+    abiertos = _abiertos(usuario_id)
+    vencidos = sum(1 for l in abiertos if l.proximo_contacto and fecha_mx(l.proximo_contacto) < hoy)
+    sin_paso = sum(1 for l in abiertos if not l.proximo_contacto)
+    desde = datetime.combine(hoy - timedelta(days=7), time(0), tzinfo=ZONA)
+    contactos = (LeadContacto.query.join(Lead, Lead.id == LeadContacto.lead_id)
+                 .filter(Lead.usuario_asignado_id == usuario_id, LeadContacto.fecha >= desde)
+                 .count())
+    return {"abiertos": len(abiertos), "vencidos": vencidos, "sin_paso": sin_paso,
+            "contactos_semana": contactos}
+
+
+def _vendedores_de(unidad):
+    """Vendedores de la unidad con al menos un lead abierto, por nombre."""
+    from un_filter import usuario_pertenece_a_un
+    con_leads = {r[0] for r in (db.session.query(Lead.usuario_asignado_id)
+                                .filter(Lead.usuario_asignado_id.isnot(None),
+                                        Lead.etapa_pipeline.notin_(CERRADAS))
+                                .distinct().all())}
+    vs = [v for v in Usuario.query.filter(Usuario.id.in_(con_leads)).all()
+          if usuario_pertenece_a_un(v.especialidad_marca or [], unidad)] if con_leads else []
+    return sorted(vs, key=lambda v: (v.nombre or "").lower())
+
+
+def _tabla_unidad(unidad, filas):
+    celdas = "".join(
+        f"<tr><td style='padding:4px 8px'>{escape(v.nombre or '')}</td>"
+        f"<td style='padding:4px 8px;text-align:right'>{r['abiertos']}</td>"
+        f"<td style='padding:4px 8px;text-align:right;color:{'#e03e3e' if r['vencidos'] else '#37352f'}'>{r['vencidos']}</td>"
+        f"<td style='padding:4px 8px;text-align:right'>{r['sin_paso']}</td>"
+        f"<td style='padding:4px 8px;text-align:right'>{r['contactos_semana']}</td></tr>"
+        for v, r in filas)
+    return (f"<h2 style='font-size:15px;margin:20px 0 8px'>{escape(unidad)}</h2>"
+            "<table style='border-collapse:collapse;font-size:13px'><tr style='color:#787774;text-align:left'>"
+            "<th style='padding:4px 8px'>Vendedor</th><th style='padding:4px 8px'>Abiertos</th>"
+            "<th style='padding:4px 8px'>Vencidos</th><th style='padding:4px 8px'>Sin próximo paso</th>"
+            "<th style='padding:4px 8px'>Contactos (7 días)</th></tr>" + celdas + "</table>")
+
+
+def enviar_semanal(hoy: date | None = None, enviar=None) -> int:
+    """Un correo por destinatario con las unidades que le tocan. Devuelve cuántos salieron."""
+    hoy = hoy or hoy_mx()
+    enviar = _enviador(enviar)
+    if not enviar:
+        log.warning("seguimientos: RESEND_API_KEY no configurada")
+        return 0
+    cache = {}
+
+    def filas_de(unidad):
+        if unidad not in cache:
+            cache[unidad] = [(v, resumen_vendedor(v.id, hoy)) for v in _vendedores_de(unidad)]
+        return cache[unidad]
+
+    enviados = 0
+    for correo, unidades in destinatarios_semanal().items():
+        tablas = "".join(_tabla_unidad(u, filas_de(u)) for u in unidades if filas_de(u))
+        if not tablas:
+            continue
+        html = ("<div style=\"font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:640px;color:#37352f\">"
+                f"<p style='font-size:14px'>Seguimientos de tu equipo, semana del {_fecha_txt(hoy)}.</p>"
+                + tablas +
+                "<p style='font-size:12px;color:#9b9a97;margin-top:24px'>Vencidos: el próximo contacto ya pasó. "
+                "Sin próximo paso: nadie ha dicho qué sigue.</p></div>")
+        try:
+            enviar({"from": FROM_EMAIL, "to": [correo],
+                    "subject": f"Seguimientos de tu equipo — semana del {_fecha_txt(hoy)}",
+                    "html": html})
+            enviados += 1
+        except Exception as e:
+            log.warning("seguimientos: resumen semanal no se mandó a %s: %s", correo, e)
+    log.info("seguimientos: %d resúmenes semanales", enviados)
+    return enviados

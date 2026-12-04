@@ -50,6 +50,8 @@ respalda nada — sin error, simplemente no ocurre.
 | `kam-respuestas` | cada hora | Respuestas de clientes a los KAM |
 | `savio-6h` | cada 6 horas | Suscripciones, clientes y MRR |
 | `notificaciones` | 9:00 CST | Correo diario a cada vendedor |
+| `seguimientos-diarios` | L-V 7:30 CST | Seguimientos de hoy, vencidos y sin próximo paso de cada vendedor |
+| `seguimientos-semanal` | lunes 8:00 CST | Resumen de seguimientos por unidad para gerencia (Café Origen: `RESUMEN_CAFE_ORIGEN_CORREOS`) |
 | `backup` | 3:00 CST | Respaldo de la base |
 | `gmail-purge` | 4:00 CST | Borra correos viejos |
 | `zoho-citas` | 4:30 CST | Citas de Zoho Analytics |
