@@ -238,6 +238,8 @@ class Lead(db.Model):
     )
     tipo_venta = db.Column(db.String(40), nullable=True)  # Eventual / Recurrente
     fecha_ultimo_contacto = db.Column(db.DateTime(timezone=True), default=_utcnow)
+    # FEAT-2026-12-04: qué sigue con este lead; la fecha es proximo_contacto.
+    proximo_paso = db.Column(db.Text, nullable=True)
     proximo_contacto = db.Column(db.DateTime(timezone=True), nullable=True)
     en_nurturing = db.Column(db.Boolean, default=False, nullable=False)
     respondio_ultimo_contacto = db.Column(db.Boolean, default=False, nullable=False)
@@ -387,6 +389,7 @@ class Lead(db.Model):
             "tipo_cliente": self.tipo_cliente,
             "fecha_ultimo_contacto": self.fecha_ultimo_contacto.isoformat() if self.fecha_ultimo_contacto else None,
             "proximo_contacto": self.proximo_contacto.isoformat() if self.proximo_contacto else None,
+            "proximo_paso": self.proximo_paso,
             "en_nurturing": self.en_nurturing,
             "respondio_ultimo_contacto": self.respondio_ultimo_contacto,
             "icp_score": self.icp_score,
@@ -439,6 +442,50 @@ def _sella_fecha_cierre(target, value, oldvalue, initiator):
     if value in cerradas and not era_cerrada and not getattr(target, "fecha_cierre", None):
         target.fecha_cierre = _utcnow()
 
+
+# FEAT-2026-12-04: canales con los que un vendedor registra un contacto.
+CANALES_CONTACTO = ("llamada", "whatsapp", "correo", "visita", "otro")
+
+
+class LeadContacto(db.Model):
+    """Un contacto con el cliente que el vendedor registró (cualquier canal).
+
+    Es el historial del lead: lo lee el panel, la ayuda de IA y los correos
+    de seguimiento. Se borra junto con el lead.
+    """
+    __tablename__ = "lead_contactos"
+    __table_args__ = (
+        db.CheckConstraint(
+            "canal in ('llamada','whatsapp','correo','visita','otro')",
+            name="lead_contactos_canal_check"),
+        db.Index("ix_lead_contactos_lead_fecha", "lead_id", db.text("fecha desc")),
+    )
+
+    id = db.Column(UUID(as_uuid=True), primary_key=True, default=_genuuid)
+    lead_id = db.Column(UUID(as_uuid=True), db.ForeignKey("leads.id", ondelete="CASCADE"),
+                        nullable=False)
+    usuario_id = db.Column(UUID(as_uuid=True), db.ForeignKey("usuarios.id"), nullable=True)
+    canal = db.Column(db.String(20), nullable=False)
+    resumen = db.Column(db.Text, nullable=False)
+    proximo_paso = db.Column(db.Text, nullable=True)
+    proximo_contacto = db.Column(db.DateTime(timezone=True), nullable=True)
+    fecha = db.Column(db.DateTime(timezone=True), default=_utcnow, nullable=False,
+                      server_default=db.func.now())
+
+    usuario = db.relationship("Usuario", foreign_keys=[usuario_id])
+
+    def to_dict(self):
+        return {
+            "id": str(self.id),
+            "lead_id": str(self.lead_id),
+            "usuario_id": str(self.usuario_id) if self.usuario_id else None,
+            "usuario_nombre": self.usuario.nombre if self.usuario else None,
+            "canal": self.canal,
+            "resumen": self.resumen,
+            "proximo_paso": self.proximo_paso,
+            "proximo_contacto": self.proximo_contacto.isoformat() if self.proximo_contacto else None,
+            "fecha": self.fecha.isoformat() if self.fecha else None,
+        }
 
 class MensajeWhatsapp(db.Model):
     __tablename__ = "mensajes_whatsapp"

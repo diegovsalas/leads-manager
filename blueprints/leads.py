@@ -931,6 +931,11 @@ def eliminar_lead(lead_id):
         f"creado {lead.fecha_creacion:%Y-%m-%d}"
         f"{f' · notas: {lead.notas[:300]}' if lead.notas else ''}"
     )
+    # FEAT-2026-12-04: sus contactos registrados se borran con él (cascade).
+    from models import LeadContacto
+    n_contactos = LeadContacto.query.filter_by(lead_id=lead.id).count()
+    if n_contactos:
+        detalle_borrado += f" · contactos registrados: {n_contactos}"
 
     # BUGFIX 24-jun-2026: si el lead vino de Meta, registrar el meta_lead_id
     # en meta_leads_dismissed para que el polling no lo recree en el siguiente

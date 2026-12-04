@@ -122,6 +122,16 @@ def _run_pending_migrations(app):
         except Exception as e:
             app.logger.warning("[auto-migrate] leads.tipo_venta failed (retry on next boot): %s", e)
 
+        # ─── Seguimiento (FEAT-2026-12-04): leads.proximo_paso + lead_contactos ───
+        # El mismo SQL idempotente que se corre a mano en producción.
+        try:
+            sql_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                    "migraciones", "sql", "20261204_seguimiento.sql")
+            with open(sql_path, encoding="utf-8") as fh, db.engine.begin() as conn:
+                conn.exec_driver_sql(fh.read())
+        except Exception as e:
+            app.logger.warning("[auto-migrate] seguimiento failed (retry on next boot): %s", e)
+
         # ─── cs_accounts.ejecutivo_id (FEAT-2026-09-30) ───
         try:
             with db.engine.begin() as conn:
