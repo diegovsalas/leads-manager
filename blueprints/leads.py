@@ -679,6 +679,15 @@ def mover_lead(lead_id):
         if err:
             return _resp_falta_evidencia(err)
 
+    # FIX-2026-12-04: el motivo viaja en el mismo request que el movimiento.
+    # Antes eran dos peticiones y el motivo podía quedar en un lead sin mover.
+    motivo = ""
+    if nueva_etapa == EtapaPipeline.CIERRE_PERDIDO:
+        motivo = (data.get("motivo_perdida") or "").strip()
+        if not motivo:
+            return jsonify({"error": "Falta el motivo de pérdida"}), 400
+        lead.motivo_perdida = motivo
+
     etapa_anterior = lead.etapa_pipeline.value
     lead.etapa_pipeline = nueva_etapa
 
@@ -701,7 +710,10 @@ def mover_lead(lead_id):
 
     db.session.commit()
 
-    log_actividad("mover", "lead", lead.id, f"{lead.nombre}: {etapa_anterior} → {nueva_etapa.value}")
+    detalle = f"{lead.nombre}: {etapa_anterior} → {nueva_etapa.value}"
+    if motivo:
+        detalle += f" (motivo: {motivo})"
+    log_actividad("mover", "lead", lead.id, detalle)
     socketio.emit("lead_movido", {
         "lead_id": str(lead.id),
         "etapa_pipeline": nueva_etapa.value,
