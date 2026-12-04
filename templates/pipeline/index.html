@@ -269,6 +269,14 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--f
 .k-card.is-converted{border-color:var(--green);background:linear-gradient(180deg,rgba(45,122,79,.04),var(--bg-card));}
 .k-card.needs-icp{border-left:3px solid var(--amber);}
 .k-card.is-stale{border-left:3px solid var(--orange);}
+/* FEAT-2026-12-04: próximo paso en la tarjeta */
+.k-card-seg{font-size:11.5px;margin-top:5px;padding:3px 7px;border-radius:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.k-card-seg.seg-futuro{background:var(--blue-bg);color:var(--brillante);}
+.k-card-seg.seg-hoy{background:var(--amber-bg);color:var(--amber);font-weight:600;}
+.k-card-seg.seg-vencido{background:var(--red-bg,#fdecec);color:var(--red);font-weight:600;}
+.k-card-seg.seg-sin{background:var(--bg2,#f1f1ef);color:var(--text3,#9b9a97);font-style:italic;}
+.seg-rapidas{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px;}
+.seg-rapida.activa{background:var(--brillante);color:#fff;border-color:var(--brillante);}
 .k-card.is-old{border-left:3px solid var(--red);}
 body.hide-converted .k-card.is-converted{display:none;}
 body.show-uncalified-only .k-card:not(.needs-icp){display:none;}
@@ -909,6 +917,11 @@ fbq('track','PageView');
             </div>
             {% endif %}
             <div class="k-card-phone">{{ lead.telefono or '' }}</div>
+            {% if lead.seg_estado == 'sin_paso' %}
+            <div class="k-card-seg seg-sin">Sin próximo paso</div>
+            {% elif lead.seg_estado %}
+            <div class="k-card-seg seg-{{ lead.seg_estado }}" title="Próximo paso">⏭ {{ lead.proximo_paso or 'Seguimiento' }} · {{ lead.seg_fecha_txt }}</div>
+            {% endif %}
             {% if lead.has_oppo %}
             <div class="k-card-detail" style="background:var(--green-bg);color:var(--green);padding:4px 7px;border-radius:6px;margin-top:5px;font-weight:500;display:flex;justify-content:space-between;gap:6px;" title="{{ lead.oppo.nombre }}">
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">💰 {{ lead.oppo.etapa.value }}</span>
@@ -2460,6 +2473,21 @@ fbq('track','PageView');
 .mv-chip:has(input:checked){background:var(--accent);color:#fff;border-color:var(--accent);}
 .mv-chip:has(input:checked) span{color:#fff;}
 </style>
+
+<!-- Modal: próximo paso al mover (FEAT-2026-12-04) -->
+<div class="modal-overlay" id="modal-seg"><div class="modal" style="max-width:440px;">
+  <div class="modal-title" id="seg-titulo">¿Qué sigue?</div>
+  <div class="form-group"><label class="form-label">¿Qué sigue?</label>
+    <input class="form-input" id="seg-texto" maxlength="200" placeholder="Ej. Enviar cotización y confirmar visita"></div>
+  <div class="form-group"><label class="form-label">¿Cuándo?</label>
+    <div class="seg-rapidas">
+      <button type="button" class="btn seg-rapida" data-dias="1">Mañana</button>
+      <button type="button" class="btn seg-rapida" data-dias="3">3 días</button>
+      <button type="button" class="btn seg-rapida" data-dias="7">1 semana</button>
+      <input type="date" class="form-input" id="seg-fecha" style="width:auto;">
+    </div></div>
+  <div class="modal-actions"><button class="btn" id="seg-cancelar">Cancelar</button><button class="btn btn-filled" id="seg-guardar">Guardar</button></div>
+</div></div>
 
 <!-- Modal: Cerrado Perdido (motivo requerido) -->
 <div class="modal-overlay" id="modal-perdido" onclick="if(event.target===this)closePerdidoModal()"><div class="modal">
@@ -4769,6 +4797,32 @@ function applyFilter(){
   loadDashboard();
 }
 
+// FEAT-2026-12-04: fechas en hora de México y la ventanita de próximo paso.
+function _hoyMx(){return new Date().toLocaleDateString('en-CA',{timeZone:'America/Mexico_City'});}
+function _sumarDias(iso,n){const d=new Date(iso+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
+// Resuelve {proximo_paso, proximo_contacto:'YYYY-MM-DD'} o null si cancela.
+function pedirProximoPaso(titulo, actual){
+  return new Promise(resolve=>{
+    const m=document.getElementById('modal-seg'), txt=document.getElementById('seg-texto'), fecha=document.getElementById('seg-fecha');
+    document.getElementById('seg-titulo').textContent=titulo||'¿Qué sigue?';
+    txt.value=(actual&&actual.proximo_paso)||''; fecha.min=_hoyMx(); fecha.value=(actual&&actual.proximo_contacto)||'';
+    const rapidas=[...m.querySelectorAll('.seg-rapida')];
+    const marcar=()=>rapidas.forEach(b=>b.classList.toggle('activa',fecha.value===_sumarDias(_hoyMx(),+b.dataset.dias)));
+    rapidas.forEach(b=>b.onclick=()=>{fecha.value=_sumarDias(_hoyMx(),+b.dataset.dias);marcar();});
+    fecha.onchange=marcar; marcar();
+    const cerrar=v=>{m.classList.remove('open');resolve(v);};
+    document.getElementById('seg-cancelar').onclick=()=>cerrar(null);
+    m.onclick=e=>{if(e.target===m)cerrar(null);};
+    document.getElementById('seg-guardar').onclick=()=>{
+      const paso=txt.value.trim();
+      if(!paso){_nlToast('Escribe qué sigue',true);txt.focus();return;}
+      if(!fecha.value||fecha.value<_hoyMx()){_nlToast('Elige una fecha de hoy en adelante',true);return;}
+      cerrar({proximo_paso:paso,proximo_contacto:fecha.value});
+    };
+    m.classList.add('open'); setTimeout(()=>txt.focus(),50);
+  });
+}
+
 // Drag & Drop
 function onDragStart(e,id){draggingId=id;e.target.classList.add('dragging');e.dataTransfer.effectAllowed='move';}
 function onDrop(e,etapa){
@@ -4797,16 +4851,27 @@ function onDrop(e,etapa){
   }
   const leadId=draggingId;
   draggingId=null;
+  _moverConProximoPaso(leadId,etapa);
+}
+// FEAT-2026-12-04: a una etapa abierta distinta se pide el próximo paso
+// ANTES de mover; cancelar no mueve ni manda nada.
+async function _moverConProximoPaso(leadId,etapa){
   const col=document.getElementById('kcards-'+etapa),card=document.getElementById('kcard-'+leadId);
+  if(card&&card.parentElement===col) return;   // misma columna: nada que hacer
+  const seg=await pedirProximoPaso('Movido a '+etapa+': ¿qué sigue?');
+  if(!seg) return;
   // FIX-2026-12-04: recordar de dónde salió para regresarla si el servidor
   // rechaza el movimiento. Antes la tarjeta se quedaba movida sin guardarse.
   const origen=card?card.parentElement:null, siguiente=card?card.nextSibling:null;
   if(col&&card){col.appendChild(card);updateCounts();}
-  _guardar('/api/leads/'+leadId+'/mover',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({etapa_pipeline:etapa})})
-    .catch(e=>{
-      if(card&&origen){origen.insertBefore(card,siguiente);updateCounts();}
-      if(!e.sesion) _nlToast('No se movió: '+e.message,true);
-    });
+  try{
+    await _guardar('/api/leads/'+leadId+'/mover',{method:'PATCH',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(Object.assign({etapa_pipeline:etapa},seg))});
+    recargarConservando();   // pinta la línea del próximo paso en la tarjeta
+  }catch(e){
+    if(card&&origen){origen.insertBefore(card,siguiente);updateCounts();}
+    if(!e.sesion) _nlToast('No se movió: '+e.message,true);
+  }
 }
 function updateCounts(){
   let total=0;

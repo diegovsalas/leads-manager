@@ -781,6 +781,26 @@ def _run_pending_migrations(app):
             app.logger.warning("[auto-migrate] cierre_evidencias failed: %s", e)
 
 
+_MESES_CORTOS = ("ene", "feb", "mar", "abr", "may", "jun",
+                 "jul", "ago", "sep", "oct", "nov", "dic")
+
+
+def _estado_seguimiento(lead, hoy):
+    """FEAT-2026-12-04: ('vencido'|'hoy'|'futuro'|'sin_paso'|None, 'd mmm').
+    None para leads cerrados: ya no tienen seguimiento."""
+    from models import EtapaPipeline
+    from seguimiento_fechas import fecha_mx
+    if lead.etapa_pipeline in (EtapaPipeline.CIERRE_GANADO, EtapaPipeline.CIERRE_PERDIDO):
+        return None, ""
+    if not lead.proximo_contacto:
+        return "sin_paso", ""
+    dia = fecha_mx(lead.proximo_contacto)
+    txt = f"{dia.day} {_MESES_CORTOS[dia.month - 1]}"
+    if dia < hoy:
+        return "vencido", txt
+    return ("hoy" if dia == hoy else "futuro"), txt
+
+
 def create_app():
     app = Flask(__name__)
 
@@ -1071,11 +1091,15 @@ def create_app():
                    .order_by(Oportunidad.fecha_creacion.desc()).all()):
             if op.lead_id not in oppos_by_lead:
                 oppos_by_lead[op.lead_id] = op  # primer match = más reciente
+        from seguimiento_fechas import hoy_mx
+        hoy_seg = hoy_mx()
         for lead in all_leads:
             lead.oppo = oppos_by_lead.get(lead.id)  # atributo transient
             lead.has_oppo = lead.oppo is not None
             # Necesita calificación ICP si falta industria o tamaño
             lead.needs_icp = not (lead.tipo_industria and lead.tamano_empresa)
+            # FEAT-2026-12-04: estado del próximo paso para la tarjeta.
+            lead.seg_estado, lead.seg_fecha_txt = _estado_seguimiento(lead, hoy_seg)
 
         # Pre-fetch oportunidades HUÉRFANAS (sin lead_id) para mostrarlas en el pipe
         # mapeadas a la columna de Lead equivalente.
