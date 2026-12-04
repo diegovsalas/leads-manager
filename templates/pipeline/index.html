@@ -168,6 +168,12 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--f
 
 .view{display:none;flex:1;overflow:hidden;flex-direction:column;}
 .view.active{display:flex;}
+/* FIX-2026-12-04: en las vistas que se desplazan, los bloques no se encogen.
+   .view es columna flex y sus hijos encogían para caber en la ventana: la
+   tarjeta del embudo del home quedaba aplastada con un scroll interno y la
+   página no bajaba. El pipe no entra (no tiene overflow-y:auto): su tablero
+   sí debe ajustarse a la altura. */
+.view[style*="overflow-y:auto"] > *{flex-shrink:0;}
 .page-header{padding:24px 48px 0;flex-shrink:0;}
 .page-emoji{font-size:32px;margin-bottom:4px;color:var(--text2);}
 /* FEAT-2026-09-09: aviso de alcance. Amarillo de advertencia, no rojo:
