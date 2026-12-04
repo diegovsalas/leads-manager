@@ -3153,6 +3153,8 @@ window.addEventListener('DOMContentLoaded', ()=>{
       }
     }
   }catch{}
+  // Después de restaurar la vista, regresar al mismo lugar (ver recargarConservando).
+  try{ _restaurarLugar(); }catch{}
 
   // FEAT-2026-06-29: inicializa el filtro UN según rol + especialidad,
   // o lo restaura si el usuario ya había seteado uno antes.
@@ -3302,6 +3304,60 @@ const _fmtNum = n => (Number(n)||0).toLocaleString('es-MX');
 async function _api(path){
   try{const r=await fetch(path);if(!r.ok)return null;return await r.json();}
   catch(e){console.error('api',path,e);return null;}
+}
+
+// FIX-2026-12-04: guardar revisando la respuesta. Antes varios guardados
+// ignoraban el error y el usuario creía que se había guardado.
+// Lanza Error con el mensaje del servidor; con 401 marca .sesion=true
+// (el interceptor de fetch ya manda al login, no hay que avisar encima).
+async function _guardar(url, opciones){
+  const r=await fetch(url, opciones);
+  const texto=await r.text();
+  let datos=null;
+  try{ datos=texto?JSON.parse(texto):null; }catch{}
+  if(r.ok) return datos;
+  const err=new Error((datos&&(datos.error||datos.message))||('Error '+r.status+' del servidor'));
+  if(r.status===401) err.sesion=true;
+  err.status=r.status; err.datos=datos;
+  throw err;
+}
+window._guardar=_guardar;
+
+// FIX-2026-12-04: recargar sin sacar al usuario de donde estaba (scroll de
+// la página, del tablero y de cada columna, y el panel del lead abierto).
+function recargarConservando(){
+  try{
+    const cols={};
+    document.querySelectorAll('.k-cards[id]').forEach(c=>{ if(c.scrollTop) cols[c.id]=c.scrollTop; });
+    const kb=document.getElementById('kanban');
+    const panel=document.getElementById('lead-panel');
+    const lpId=document.getElementById('lp-id');
+    sessionStorage.setItem('avantex_lugar', JSON.stringify({
+      y: window.scrollY, x: kb?kb.scrollLeft:0, cols,
+      panel: (panel&&panel.classList.contains('open')&&lpId&&lpId.value)||null,
+    }));
+  }catch{}
+  location.reload();
+}
+window.recargarConservando=recargarConservando;
+
+function _restaurarLugar(){
+  let lugar=null;
+  try{
+    lugar=JSON.parse(sessionStorage.getItem('avantex_lugar')||'null');
+    sessionStorage.removeItem('avantex_lugar');
+  }catch{}
+  if(!lugar) return;
+  const kb=document.getElementById('kanban');
+  if(kb&&lugar.x) kb.scrollLeft=lugar.x;
+  Object.entries(lugar.cols||{}).forEach(([id,top])=>{
+    const c=document.getElementById(id); if(c) c.scrollTop=top;
+  });
+  if(lugar.y) window.scrollTo(0, lugar.y);
+  if(lugar.panel && typeof abrirLeadPanel==='function'){
+    // El lead pudo haberse cerrado o borrado: si no abre, no pasa nada.
+    Promise.resolve().then(()=>abrirLeadPanel(lugar.panel)).catch(()=>{});
+  }
 }
 
 // ── Savio ──
