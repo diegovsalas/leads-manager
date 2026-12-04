@@ -117,22 +117,74 @@ def listar_leads():
     return jsonify([l.to_dict() for l in leads])
 
 
-@leads_bp.route("/<uuid:lead_id>", methods=["GET"])
-def obtener_lead(lead_id):
-    lead = db.session.get(Lead, lead_id)
-    if not lead:
-        return jsonify({"error": "Lead no encontrado"}), 404
+def puede_ver_lead(lead) -> bool:
+    """¿La sesión actual puede ver este lead? Misma regla que GET /<id>."""
     from blueprints.auth import (get_vendedor_filter, is_commercial_read_role,
                                  allowed_units_for_role, es_lead_propio)
     from un_filter import normalizar_un
     owner = get_vendedor_filter()
     if not is_commercial_read_role() and (not owner or str(lead.usuario_asignado_id) != str(owner)):
-        return jsonify({"error": "Lead no encontrado"}), 404
+        return False
     units = allowed_units_for_role()
     # FIX-2026-11-30: lo que tiene asignado lo abre aunque sea de otra unidad.
     if units and not es_lead_propio(lead) and not any(normalizar_un(m) in units for m in [lead.marca_interes] + list(lead.marcas_interes or [])):
+        return False
+    return True
+
+
+@leads_bp.route("/<uuid:lead_id>", methods=["GET"])
+def obtener_lead(lead_id):
+    lead = db.session.get(Lead, lead_id)
+    if not lead or not puede_ver_lead(lead):
         return jsonify({"error": "Lead no encontrado"}), 404
     return jsonify(lead.to_dict())
+
+
+# ─── Seguimiento (FEAT-2026-12-04): contactos registrados del lead ───
+
+@leads_bp.route("/<uuid:lead_id>/contactos", methods=["GET"])
+def listar_contactos(lead_id):
+    from models import LeadContacto
+    lead = db.session.get(Lead, lead_id)
+    if not lead or not puede_ver_lead(lead):
+        return jsonify({"error": "Lead no encontrado"}), 404
+    filas = (LeadContacto.query.filter_by(lead_id=lead.id)
+             .order_by(LeadContacto.fecha.desc()).limit(50).all())
+    return jsonify([c.to_dict() for c in filas])
+
+
+@leads_bp.route("/<uuid:lead_id>/contactos", methods=["POST"])
+def registrar_contacto(lead_id):
+    """El vendedor registra un contacto de cualquier canal y deja el próximo paso."""
+    from models import LeadContacto, CANALES_CONTACTO
+    from seguimiento_fechas import parse_fecha_proximo
+    lead = db.session.get(Lead, lead_id)
+    if not lead or not puede_ver_lead(lead):
+        return jsonify({"error": "Lead no encontrado"}), 404
+    data = request.get_json() or {}
+    canal = (data.get("canal") or "").strip().lower()
+    if canal not in CANALES_CONTACTO:
+        return jsonify({"error": "Canal inválido"}), 400
+    resumen = (data.get("resumen") or "").strip()
+    proximo_paso = (data.get("proximo_paso") or "").strip()
+    for campo, valor in (("resumen", resumen), ("proximo_paso", proximo_paso)):
+        if not valor:
+            return jsonify({"error": f"Falta {campo}"}), 400
+    try:
+        proximo = parse_fecha_proximo(data.get("proximo_contacto"))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+    c = LeadContacto(lead_id=lead.id, usuario_id=session.get("usuario_id") or None,
+                     canal=canal, resumen=resumen,
+                     proximo_paso=proximo_paso, proximo_contacto=proximo)
+    db.session.add(c)
+    lead.fecha_ultimo_contacto = datetime.now(timezone.utc)
+    lead.proximo_paso = proximo_paso
+    lead.proximo_contacto = proximo
+    db.session.commit()
+    log_actividad("contacto", "lead", lead.id, f"{canal}: {resumen}")
+    return jsonify(c.to_dict()), 201
 
 
 @leads_bp.route("/", methods=["POST"])
@@ -781,6 +833,20 @@ def actualizar_lead(lead_id):
             if campo == "email" and value:
                 value = str(value).strip().lower() or None
             setattr(lead, campo, value)
+
+    # FEAT-2026-12-04: próximo paso editable (vacío lo quita).
+    if "proximo_paso" in data:
+        lead.proximo_paso = (data.get("proximo_paso") or "").strip() or None
+    if "proximo_contacto" in data:
+        if data.get("proximo_contacto"):
+            from seguimiento_fechas import parse_fecha_proximo
+            try:
+                lead.proximo_contacto = parse_fecha_proximo(data["proximo_contacto"])
+            except ValueError as e:
+                db.session.rollback()
+                return jsonify({"error": str(e)}), 400
+        else:
+            lead.proximo_contacto = None
 
     # Unidades en juego. Se normalizan igual que al crear, y la unidad dueña
     # se mantiene dentro de la lista: si se saca, el lead desaparecería de su
