@@ -677,6 +677,32 @@ def me():
     })
 
 
+ETAPAS_CERRADAS = (EtapaPipeline.CIERRE_GANADO, EtapaPipeline.CIERRE_PERDIDO)
+
+
+def _aplicar_proximo_paso(lead, nueva_etapa, data):
+    """FEAT-2026-12-04: al pasar a una etapa abierta distinta se exige el
+    próximo paso (qué y cuándo); al cerrar se limpia. Devuelve (error, código)
+    o None. No toca nada si devuelve error."""
+    if nueva_etapa in ETAPAS_CERRADAS:
+        lead.proximo_paso = None
+        lead.proximo_contacto = None
+        return None
+    if nueva_etapa == lead.etapa_pipeline:
+        return None
+    from seguimiento_fechas import parse_fecha_proximo
+    paso = (data.get("proximo_paso") or "").strip()
+    if not paso:
+        return "Falta el próximo paso", 400
+    try:
+        cuando = parse_fecha_proximo(data.get("proximo_contacto"))
+    except ValueError as e:
+        return str(e), 400
+    lead.proximo_paso = paso
+    lead.proximo_contacto = cuando
+    return None
+
+
 @leads_bp.route("/<uuid:lead_id>/mover", methods=["PATCH"])
 def mover_lead(lead_id):
     from blueprints.auth import get_vendedor_filter
@@ -739,6 +765,11 @@ def mover_lead(lead_id):
         if not motivo:
             return jsonify({"error": "Falta el motivo de pérdida"}), 400
         lead.motivo_perdida = motivo
+
+    err = _aplicar_proximo_paso(lead, nueva_etapa, data)
+    if err:
+        db.session.rollback()
+        return jsonify({"error": err[0]}), err[1]
 
     etapa_anterior = lead.etapa_pipeline.value
     lead.etapa_pipeline = nueva_etapa
@@ -932,6 +963,10 @@ def actualizar_lead(lead_id):
             if err:
                 db.session.rollback()
                 return _resp_falta_evidencia(err)
+        err = _aplicar_proximo_paso(lead, nueva_etapa, data)
+        if err:
+            db.session.rollback()
+            return jsonify({"error": err[0]}), err[1]
         lead.etapa_pipeline = nueva_etapa
 
     # Recalcular ICP si se modificaron campos relevantes

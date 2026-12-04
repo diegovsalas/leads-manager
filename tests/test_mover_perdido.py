@@ -49,8 +49,11 @@ def test_perdido_sin_motivo_se_rechaza_y_no_cambia(app):
 def test_otra_etapa_ignora_motivo(app):
     with app.app_context():
         lead = f.lead(etapa=EtapaPipeline.NEGOCIACION)
+        from datetime import timedelta
+        from seguimiento_fechas import hoy_mx
         r = _mover(_client(app), lead, etapa_pipeline="Cotización",
-                   motivo_perdida="Precio")
+                   motivo_perdida="Precio", proximo_paso="Mandar precio",
+                   proximo_contacto=(hoy_mx() + timedelta(days=1)).isoformat())
         assert r.status_code == 200, r.get_data(as_text=True)
         db.session.expire_all()
         assert db.session.get(Lead, lead.id).motivo_perdida is None
