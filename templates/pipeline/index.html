@@ -3332,8 +3332,14 @@ function recargarConservando(){
     const kb=document.getElementById('kanban');
     const panel=document.getElementById('lead-panel');
     const lpId=document.getElementById('lp-id');
+    // La página no se desplaza (body overflow:hidden); lo que se desplaza es
+    // la vista activa (p. ej. Upsells) y el tablero de oportunidades.
+    const vista=document.querySelector('.view.active');
+    const opps=document.getElementById('opps-kanban');
     sessionStorage.setItem('avantex_lugar', JSON.stringify({
       y: window.scrollY, x: kb?kb.scrollLeft:0, cols,
+      vista: vista&&vista.id ? {id:vista.id, top:vista.scrollTop} : null,
+      oppsX: opps?opps.scrollLeft:0,
       panel: (panel&&panel.classList.contains('open')&&lpId&&lpId.value)||null,
     }));
   }catch{}
@@ -3354,6 +3360,20 @@ function _restaurarLugar(){
     const c=document.getElementById(id); if(c) c.scrollTop=top;
   });
   if(lugar.y) window.scrollTo(0, lugar.y);
+  // Upsells se pinta después de cargar (loadOpps es asíncrono): reintentar
+  // hasta que el contenido alcance para llegar al mismo scroll, máximo ~4 s.
+  if((lugar.vista&&lugar.vista.top) || lugar.oppsX){
+    let intentos=0;
+    const aplicar=()=>{
+      let listo=true;
+      const v=lugar.vista&&document.getElementById(lugar.vista.id);
+      if(v&&lugar.vista.top){ v.scrollTop=lugar.vista.top; if(Math.abs(v.scrollTop-lugar.vista.top)>1) listo=false; }
+      const o=document.getElementById('opps-kanban');
+      if(o&&lugar.oppsX){ o.scrollLeft=lugar.oppsX; if(Math.abs(o.scrollLeft-lugar.oppsX)>1) listo=false; }
+      if(!listo && ++intentos<20) setTimeout(aplicar,200);
+    };
+    aplicar();
+  }
   if(lugar.panel && typeof abrirLeadPanel==='function'){
     // El lead pudo haberse cerrado o borrado: si no abre, no pasa nada.
     Promise.resolve().then(()=>abrirLeadPanel(lugar.panel)).catch(()=>{});
@@ -8140,13 +8160,19 @@ async function saveAccount(){
       const ce=document.getElementById('acc-c-email').value.trim().toLowerCase();
       if(cn && (ct || ce)){
         try{
-          await _guardar('/api/contacts/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+          const con=await _guardar('/api/contacts/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
             nombre:cn,
             puesto:document.getElementById('acc-c-puesto').value.trim()||null,
             telefono:ct||null, email:ce||null,
             account_id:newAcc.id, is_primary:true,
           })});
-        }catch(e){contactoFallo='Empresa creada, pero el contacto no se guardó: '+e.message;}
+          // Con un correo que ya existe, el servidor regresa ese contacto sin
+          // ligarlo a esta empresa: avisar en vez de decir "Creada".
+          if(con && con.account_id!==newAcc.id){
+            contactoFallo='Empresa creada, pero el contacto no se guardó: el correo '+ce+' ya es de otro contacto'
+              +(con.account_nombre?' ('+con.account_nombre+')':'')+'. Ligalo desde Contactos.';
+          }
+        }catch(e){if(!e.sesion)contactoFallo='Empresa creada, pero el contacto no se guardó: '+e.message;}
       }
     }
     if(contactoFallo) _nlToast(contactoFallo,true);
