@@ -4775,10 +4775,18 @@ function onDrop(e,etapa){
     openGanadoModal(leadId);
     return;
   }
-  const col=document.getElementById('kcards-'+etapa),card=document.getElementById('kcard-'+draggingId);
-  if(col&&card){col.appendChild(card);updateCounts();}
-  fetch('/api/leads/'+draggingId+'/mover',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({etapa_pipeline:etapa})}).catch(console.error);
+  const leadId=draggingId;
   draggingId=null;
+  const col=document.getElementById('kcards-'+etapa),card=document.getElementById('kcard-'+leadId);
+  // FIX-2026-12-04: recordar de dónde salió para regresarla si el servidor
+  // rechaza el movimiento. Antes la tarjeta se quedaba movida sin guardarse.
+  const origen=card?card.parentElement:null, siguiente=card?card.nextSibling:null;
+  if(col&&card){col.appendChild(card);updateCounts();}
+  _guardar('/api/leads/'+leadId+'/mover',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({etapa_pipeline:etapa})})
+    .catch(e=>{
+      if(card&&origen){origen.insertBefore(card,siguiente);updateCounts();}
+      if(!e.sesion) _nlToast('No se movió: '+e.message,true);
+    });
 }
 function updateCounts(){
   let total=0;
@@ -5868,7 +5876,7 @@ async function deleteLeadFromPanel(){
     if(!r.ok){const e=await r.json();throw new Error(e.error||'Error');}
     _nlToast('Lead eliminado: '+nombre);
     closeLeadPanel();
-    setTimeout(()=>location.reload(),500);
+    setTimeout(()=>recargarConservando(),500);
   }catch(e){_nlToast('Error: '+e.message,true);}
 }
 
@@ -6537,13 +6545,13 @@ async function confirmarPerdido(){
   let motivo=select.value==='Otro'?document.getElementById('mp-motivo-text').value.trim():select.value;
   if(!motivo){showToast('Error','El motivo es requerido');select.focus();return;}
   try{
-    // Move to Cerrado Perdido
-    await fetch('/api/leads/'+leadId+'/mover',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({etapa_pipeline:'Cerrado Perdido'})});
-    // Save motivo
-    await fetch('/api/leads/'+leadId,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({motivo_perdida:motivo})});
+    // FIX-2026-12-04: etapa y motivo en un solo request (antes eran dos y
+    // ninguno revisaba la respuesta).
+    await _guardar('/api/leads/'+leadId+'/mover',{method:'PATCH',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({etapa_pipeline:'Cerrado Perdido',motivo_perdida:motivo})});
     closePerdidoModal();
-    location.reload();
-  }catch{showToast('Error','No se pudo actualizar');}
+    recargarConservando();
+  }catch(e){if(!e.sesion)_nlToast('No se marcó como perdido: '+e.message,true);}
 }
 
 // ─── Cerrado Ganado: modal de factura ───
@@ -6567,7 +6575,7 @@ async function moverOpp(oppId,etapa){
       showToast('No se movio', d.error||'Error al mover la oportunidad');
       loadOpps(); return false;
     }
-    location.reload(); return true;
+    recargarConservando(); return true;
   }catch(err){ showToast('Error',err.message); loadOpps(); return false; }
 }
 
@@ -7131,7 +7139,7 @@ async function confirmarGanado(){
     showToast('🎉 Ganado', tipoLabel+' · '+detalle);
     // Refrescar la meta del vendedor (si la vista es propia)
     if(typeof loadMetaVendedor==='function') loadMetaVendedor();
-    setTimeout(()=>{if(typeof loadKanban==='function')loadKanban();else location.reload();},500);
+    setTimeout(()=>{recargarConservando();},500);
   }catch(e){
     showToast('Error', e.message || 'No se pudo cerrar');
   }
@@ -7940,7 +7948,7 @@ async function saveOpp(){
       _oppFromLeadId?'Lead convertido → Oportunidad: '+nombre:'Creada: '+nombre;
     _nlToast(successMsg);
     closeOppModal();
-    location.reload();  // Restore the saved view and refresh both server-rendered Pipe and Upsells.
+    recargarConservando();  // Vuelve a la misma vista y lugar, y refresca Pipe y Upsells.
   }catch(e){_nlToast('Error: '+e.message,true);}
   finally{btn.disabled=false;}
 }
@@ -7951,7 +7959,7 @@ async function deleteOpp(){
   try{
     const r=await fetch(`/api/oportunidades/${_oppEditing.id}`,{method:'DELETE'});
     if(!r.ok){const e=await r.json();throw new Error(e.error||'Error eliminando');}
-    _nlToast('Eliminada');closeOppModal();location.reload();
+    _nlToast('Eliminada');closeOppModal();recargarConservando();
   }catch(e){_nlToast('Error: '+e.message,true);}
 }
 
@@ -8125,22 +8133,24 @@ async function saveAccount(){
     if(!r.ok){const e=await r.json();throw new Error(e.error||'Error');}
     const newAcc=await r.json();
     // Si es alta y se llenó la sección de contacto principal, crearlo ligado
+    let contactoFallo=null;
     if(!_accEditing){
       const cn=document.getElementById('acc-c-nombre').value.trim();
       const ct=document.getElementById('acc-c-telefono').value.trim();
       const ce=document.getElementById('acc-c-email').value.trim().toLowerCase();
       if(cn && (ct || ce)){
         try{
-          await fetch('/api/contacts/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+          await _guardar('/api/contacts/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
             nombre:cn,
             puesto:document.getElementById('acc-c-puesto').value.trim()||null,
             telefono:ct||null, email:ce||null,
             account_id:newAcc.id, is_primary:true,
           })});
-        }catch(e){_nlToast('Empresa creada, pero falló el contacto: '+e.message,true);}
+        }catch(e){contactoFallo='Empresa creada, pero el contacto no se guardó: '+e.message;}
       }
     }
-    _nlToast(_empresaCreateReturnTo==='opp'?'Cliente listo para upsell: '+newAcc.nombre:(_accEditing?'Actualizada: '+nombre:'Creada: '+nombre));
+    if(contactoFallo) _nlToast(contactoFallo,true);
+    else _nlToast(_empresaCreateReturnTo==='opp'?'Cliente listo para upsell: '+newAcc.nombre:(_accEditing?'Actualizada: '+nombre:'Creada: '+nombre));
     closeAccountModal(true);
     // Si veníamos de otro modal, autoseleccionar la nueva empresa allá
     if(_empresaCreateReturnTo==='lead'){
@@ -8153,12 +8163,12 @@ async function saveAccount(){
       const leadId=document.getElementById('lp-id').value;
       if(leadId){
         try{
-          await fetch('/api/leads/'+leadId,{
+          await _guardar('/api/leads/'+leadId,{
             method:'PUT',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({account_id:newAcc.id,empresa_nombre:newAcc.nombre})
           });
           abrirLeadPanel(leadId);
-        }catch(e){_nlToast('Empresa creada pero falló el link al lead',true);}
+        }catch(e){if(!e.sesion)_nlToast('Empresa creada, pero no se ligó al lead: '+e.message,true);}
       }
     }
     _empresaCreateReturnTo=null;
@@ -8170,9 +8180,9 @@ async function deleteAccount(){
   if(!_accEditing)return;
   if(!confirm(`¿Eliminar empresa "${_accEditing.nombre}"? Los leads y oportunidades vinculados quedarán sin empresa.`))return;
   try{
-    await fetch(`/api/accounts/${_accEditing.id}`,{method:'DELETE'});
+    await _guardar(`/api/accounts/${_accEditing.id}`,{method:'DELETE'});
     _nlToast('Eliminada');closeAccountModal();loadAccounts();loadSidebarCounts();
-  }catch(e){_nlToast('Error: '+e.message,true);}
+  }catch(e){if(!e.sesion)_nlToast('No se eliminó: '+e.message,true);}
 }
 
 async function openAccountDetail(accountId){
@@ -8302,9 +8312,9 @@ async function deleteContact(){
   if(!_conEditing)return;
   if(!confirm(`¿Eliminar contacto "${_conEditing.nombre_completo}"?`))return;
   try{
-    await fetch(`/api/contacts/${_conEditing.id}`,{method:'DELETE'});
+    await _guardar(`/api/contacts/${_conEditing.id}`,{method:'DELETE'});
     _nlToast('Eliminado');closeContactModal();loadContacts();loadSidebarCounts();
-  }catch(e){_nlToast('Error: '+e.message,true);}
+  }catch(e){if(!e.sesion)_nlToast('No se eliminó: '+e.message,true);}
 }
 </script>
 
@@ -8955,7 +8965,7 @@ async function nlSubmit(mode){
       if(document.getElementById('lead-panel').classList.contains('open')){
         abrirLeadPanel(lead.id);
       }
-      setTimeout(()=>{if(typeof loadKanban==='function')loadKanban();else location.reload();},400);
+      setTimeout(()=>{recargarConservando();},400);
     }else{
       // POST — modo alta
       r=await fetch('/api/leads/',{method:'POST',
@@ -8973,7 +8983,7 @@ async function nlSubmit(mode){
       }
       lead=await r.json();
       _nlToast('Lead creado: '+nombre);
-      if(mode==='close'){closeLeadModal(true);setTimeout(()=>{if(typeof loadKanban==='function')loadKanban();else location.reload();},400);}
+      if(mode==='close'){closeLeadModal(true);setTimeout(()=>{recargarConservando();},400);}
       else if(mode==='add-another'){
         // Reset y reabrir
         ['nl-phone','nl-email','nl-nombre','nl-empresa','nl-account-id','nl-sucursales','nl-cantidad','nl-precio','nl-notas'].forEach(id=>document.getElementById(id).value='');
