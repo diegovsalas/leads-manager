@@ -318,6 +318,14 @@ body.show-uncalified-only .k-card:not(.needs-icp){display:none;}
 .lp-header{padding:16px 20px;border-bottom:1px solid var(--border-light);display:flex;align-items:center;gap:12px;flex-shrink:0;}
 .lp-body{flex:1;overflow-y:auto;padding:20px;}
 .lp-section{margin-bottom:20px;}
+/* FEAT-2026-12-04: seguimiento en el panel del lead */
+#lp-seguimiento .lp-seg-fila{display:flex;gap:6px;align-items:center;margin-bottom:6px;}
+#lp-seguimiento .lp-seg-acciones{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;}
+#lp-seg-estado{font-size:12px;margin-bottom:6px;}
+#lp-ayuda-resultado{display:none;background:var(--blue-bg);border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.5;margin:8px 0;}
+#lp-ayuda-resultado .lp-ayuda-msg{white-space:pre-wrap;background:#fff;border:1px solid var(--border-light);border-radius:6px;padding:8px;margin:6px 0;}
+.lp-contacto{font-size:12.5px;padding:6px 0;border-bottom:1px solid var(--border-light);line-height:1.45;}
+.lp-contacto .lp-contacto-meta{color:var(--text3);font-size:11.5px;}
 .lp-section-title{font-size:12px;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px;padding-bottom:4px;border-bottom:1px solid var(--border-light);}
 .lp-field{display:flex;align-items:center;padding:4px 0;font-size:13px;}
 .lp-field-label{width:120px;color:var(--text2);flex-shrink:0;}
@@ -2474,6 +2482,23 @@ fbq('track','PageView');
 .mv-chip:has(input:checked) span{color:#fff;}
 </style>
 
+<!-- Modal: registrar contacto (FEAT-2026-12-04) -->
+<div class="modal-overlay" id="modal-contacto"><div class="modal" style="max-width:460px;">
+  <div class="modal-title">Registrar contacto</div>
+  <div class="form-group"><label class="form-label">Canal</label>
+    <select class="form-select" id="ct-canal">
+      <option value="llamada">Llamada</option><option value="whatsapp">WhatsApp</option>
+      <option value="correo">Correo</option><option value="visita">Visita</option><option value="otro">Otro</option>
+    </select></div>
+  <div class="form-group"><label class="form-label">¿Cómo te fue?</label>
+    <textarea class="form-input" id="ct-resumen" rows="3" maxlength="1000" placeholder="Ej. Le interesa para 3 sucursales; pide precio por volumen"></textarea></div>
+  <div class="form-group"><label class="form-label">¿Qué sigue?</label>
+    <input class="form-input" id="ct-paso" maxlength="200"></div>
+  <div class="form-group"><label class="form-label">¿Cuándo?</label>
+    <input class="form-input" type="date" id="ct-fecha" style="width:auto;"></div>
+  <div class="modal-actions"><button class="btn" id="ct-cancelar" onclick="lpCerrarContacto()">Cancelar</button><button class="btn btn-filled" id="ct-guardar" onclick="lpRegistrarContacto()">Guardar</button></div>
+</div></div>
+
 <!-- Modal: próximo paso al mover (FEAT-2026-12-04) -->
 <div class="modal-overlay" id="modal-seg"><div class="modal" style="max-width:440px;">
   <div class="modal-title" id="seg-titulo">¿Qué sigue?</div>
@@ -2642,6 +2667,23 @@ fbq('track','PageView');
   </div>
   <div class="lp-body">
     <input type="hidden" id="lp-id"/>
+    <!-- FEAT-2026-12-04: próximo paso, contactos registrados y ayuda IA -->
+    <div class="lp-section" id="lp-seguimiento">
+      <div class="lp-section-title">Seguimiento</div>
+      <div id="lp-seg-estado"></div>
+      <div class="lp-seg-fila">
+        <input class="form-input" id="lp-seg-texto" maxlength="200" placeholder="¿Qué sigue con este lead?" style="flex:1;">
+        <input class="form-input" type="date" id="lp-seg-fecha" style="width:auto;">
+        <button class="btn" id="lp-seg-guardar" onclick="lpGuardarProximoPaso()">Guardar</button>
+      </div>
+      <div class="lp-seg-acciones">
+        <button class="btn" id="lp-contacto-btn" onclick="lpAbrirContacto()">📝 Registrar contacto</button>
+        <button class="btn btn-filled" id="lp-ayuda-btn" onclick="lpAyudaCierre()">✨ Ayúdame a cerrar</button>
+      </div>
+      <div id="lp-ayuda-resultado"></div>
+      <div style="font-size:12px;font-weight:600;color:var(--text2);margin-top:10px;">Historial de contactos</div>
+      <div id="lp-historial"></div>
+    </div>
 
     <div class="lp-section">
       <div class="lp-section-title">Informacion general</div>
@@ -5685,6 +5727,7 @@ async function abrirLeadPanel(id){
     if(!r.ok){showToast('Lead no disponible','El lead no existe o ya no está asignado a tu usuario.');return;}
     const l=await r.json();
     document.getElementById('lp-id').value=l.id;
+    lpCargarSeguimiento(l);
     // FIX-2026-11-30: Eliminar solo para gerencia/dirección, y nunca un trato ganado.
     _nlLoadMe().then(me=>{document.getElementById('lp-delete-btn').style.display=
       (me.puede_eliminar && l.etapa_pipeline!=='Cerrado Ganado')?'':'none';});
@@ -5909,6 +5952,103 @@ async function fijarAtribucionLead(leadId, etapa, usuarioId){
     const l = await (await fetch('/api/leads/'+leadId)).json();
     cargarComisionLead(l);   // el reparto cambia, hay que repintarlo
   }catch(e){ showToast('Error', e.message||'No se pudo guardar'); }
+}
+
+// ─── Seguimiento en el panel (FEAT-2026-12-04) ───
+const _CANAL_TXT={llamada:'📞 Llamada',whatsapp:'💬 WhatsApp',correo:'✉️ Correo',visita:'🚗 Visita',otro:'• Otro'};
+function _fechaMx(iso){return iso?new Date(iso).toLocaleDateString('en-CA',{timeZone:'America/Mexico_City'}):'';}
+function _esc(t){const d=document.createElement('div');d.textContent=t==null?'':String(t);return d.innerHTML;}
+let _lpLead=null;
+async function lpCargarSeguimiento(l){
+  _lpLead=l;
+  const fecha=_fechaMx(l.proximo_contacto), hoy=_hoyMx();
+  document.getElementById('lp-seg-texto').value=l.proximo_paso||'';
+  const f=document.getElementById('lp-seg-fecha'); f.value=fecha; f.min=hoy;
+  const est=document.getElementById('lp-seg-estado');
+  const cerrado=['Cerrado Ganado','Cerrado Perdido'].includes(l.etapa_pipeline);
+  est.innerHTML=cerrado?'<span style="color:var(--text3)">Lead cerrado</span>'
+    :!fecha?'<span style="color:var(--text3);font-style:italic;">Sin próximo paso</span>'
+    :fecha<hoy?'<span style="color:var(--red);font-weight:600;">Vencido ('+_esc(fecha)+')</span>'
+    :fecha===hoy?'<span style="color:var(--amber);font-weight:600;">Es para hoy</span>':'';
+  document.getElementById('lp-ayuda-resultado').style.display='none';
+  const h=document.getElementById('lp-historial');
+  h.innerHTML='<div style="font-size:12px;color:var(--text3);">Cargando…</div>';
+  const lista=await _api('/api/leads/'+l.id+'/contactos');
+  if(!_lpLead||_lpLead.id!==l.id) return;   // ya se abrió otro lead
+  h.innerHTML=!lista?'<div style="font-size:12px;color:var(--red);">No se pudo cargar el historial</div>'
+    :!lista.length?'<div style="font-size:12px;color:var(--text3);">Sin contactos registrados</div>'
+    :lista.map(c=>`<div class="lp-contacto"><div class="lp-contacto-meta">${_esc(_CANAL_TXT[c.canal]||c.canal)} · ${_esc(new Date(c.fecha).toLocaleDateString('es-MX',{day:'2-digit',month:'short'}))}${c.usuario_nombre?' · '+_esc(c.usuario_nombre):''}</div>${_esc(c.resumen)}${c.proximo_paso?`<div class="lp-contacto-meta">Siguió: ${_esc(c.proximo_paso)}</div>`:''}</div>`).join('');
+}
+async function lpGuardarProximoPaso(){
+  const id=document.getElementById('lp-id').value;
+  const paso=document.getElementById('lp-seg-texto').value.trim(), fecha=document.getElementById('lp-seg-fecha').value;
+  if(!paso||!fecha){_nlToast('Escribe qué sigue y elige la fecha',true);return;}
+  try{
+    await _guardar('/api/leads/'+id,{method:'PUT',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({proximo_paso:paso,proximo_contacto:fecha})});
+    _nlToast('Próximo paso guardado'); recargarConservando();
+  }catch(e){if(!e.sesion)_nlToast('No se guardó: '+e.message,true);}
+}
+function lpAbrirContacto(){
+  document.getElementById('ct-canal').value='llamada';
+  document.getElementById('ct-resumen').value='';
+  document.getElementById('ct-paso').value=document.getElementById('lp-seg-texto').value;
+  const f=document.getElementById('ct-fecha'); f.min=_hoyMx();
+  f.value=document.getElementById('lp-seg-fecha').value||_sumarDias(_hoyMx(),1);
+  document.getElementById('modal-contacto').classList.add('open');
+  setTimeout(()=>document.getElementById('ct-resumen').focus(),50);
+}
+function lpCerrarContacto(){document.getElementById('modal-contacto').classList.remove('open');}
+async function lpRegistrarContacto(){
+  const id=document.getElementById('lp-id').value;
+  const body={canal:document.getElementById('ct-canal').value,
+    resumen:document.getElementById('ct-resumen').value.trim(),
+    proximo_paso:document.getElementById('ct-paso').value.trim(),
+    proximo_contacto:document.getElementById('ct-fecha').value};
+  if(!body.resumen){_nlToast('Escribe cómo te fue',true);return;}
+  if(!body.proximo_paso||!body.proximo_contacto){_nlToast('Escribe qué sigue y cuándo',true);return;}
+  const btn=document.getElementById('ct-guardar'); btn.disabled=true;
+  try{
+    await _guardar('/api/leads/'+id+'/contactos',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    lpCerrarContacto(); _nlToast('Contacto registrado'); recargarConservando();
+  }catch(e){if(!e.sesion)_nlToast('No se registró: '+e.message,true);}
+  finally{btn.disabled=false;}
+}
+let _lpPropuesta=null;
+async function lpAyudaCierre(){
+  const id=document.getElementById('lp-id').value;
+  const btn=document.getElementById('lp-ayuda-btn'), caja=document.getElementById('lp-ayuda-resultado');
+  btn.disabled=true; const txt=btn.textContent; btn.textContent='Pensando…';
+  try{
+    const p=await _guardar('/api/leads/'+id+'/ayuda-cierre',{method:'POST'});
+    if(document.getElementById('lp-id').value!==id) return;   // cambió de lead
+    _lpPropuesta=p;
+    caja.innerHTML=`<div><b>Situación:</b> ${_esc(p.situacion)}</div>
+      <div><b>Riesgo:</b> ${_esc(p.riesgo)}</div>
+      <div><b>Siguiente paso:</b> ${_esc(p.siguiente_paso)} · ${_esc(p.fecha_sugerida)}</div>
+      <div style="margin-top:6px;"><b>${_esc(_CANAL_TXT[p.canal]||p.canal)}:</b></div>
+      <div class="lp-ayuda-msg">${_esc(p.mensaje)}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="btn" id="lp-ayuda-copiar" onclick="lpCopiarMensaje()">📋 Copiar mensaje</button>
+        <button class="btn" id="lp-ayuda-usar" onclick="lpUsarPropuesta()">⏭ Usar este próximo paso</button>
+      </div>
+      <div style="font-size:11px;color:var(--text3);margin-top:6px;">Sugerencia de IA: revísala antes de enviarla. Nada se guarda ni se envía solo.</div>`;
+    caja.style.display='block';
+  }catch(e){if(!e.sesion)_nlToast(e.message,true);}
+  finally{btn.disabled=false; btn.textContent=txt;}
+}
+async function lpCopiarMensaje(){
+  if(!_lpPropuesta) return;
+  try{await navigator.clipboard.writeText(_lpPropuesta.mensaje);_nlToast('Mensaje copiado');}
+  catch{_nlToast('No se pudo copiar; selecciónalo a mano',true);}
+}
+function lpUsarPropuesta(){
+  if(!_lpPropuesta) return;
+  document.getElementById('lp-seg-texto').value=_lpPropuesta.siguiente_paso;
+  const f=(_lpPropuesta.fecha_sugerida||'')<_hoyMx()?_hoyMx():_lpPropuesta.fecha_sugerida;
+  document.getElementById('lp-seg-fecha').value=f;
+  _nlToast('Revisa y guarda el próximo paso');
+  document.getElementById('lp-seg-texto').focus();
 }
 
 function closeLeadPanel(){
