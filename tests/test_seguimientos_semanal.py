@@ -81,6 +81,7 @@ def test_semanal_vendedor_en_dos_unidades_aparece_en_ambas(app, monkeypatch):
         v = _vendedor("Doble", ["Aromatex", "Weldex"], vencidos=2, sin_paso=1)
         _vendedor("Solo Pestex", ["Pestex"], vencidos=1)
         lead = f.lead(propietario=v, nombre="Con contacto")
+        lead.proximo_paso = "Visitar"
         lead.proximo_contacto = datetime.combine(HOY + timedelta(days=2), time(9), tzinfo=ZONA)
         db.session.add(LeadContacto(lead_id=lead.id, canal="llamada", resumen="ok"))
         db.session.commit()

@@ -127,8 +127,18 @@ def _run_pending_migrations(app):
         try:
             sql_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                     "migraciones", "sql", "20261204_seguimiento.sql")
-            with open(sql_path, encoding="utf-8") as fh, db.engine.begin() as conn:
-                conn.exec_driver_sql(fh.read())
+            with db.engine.begin() as conn:
+                falta = not conn.execute(text("""
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_name = 'leads' AND column_name = 'proximo_paso'
+                """)).first() or not conn.execute(text("""
+                    SELECT 1 FROM information_schema.tables WHERE table_name = 'lead_contactos'
+                """)).first()
+            # Solo si falta algo: el ALTER toma un candado exclusivo sobre
+            # leads aunque la columna ya exista.
+            if falta:
+                with open(sql_path, encoding="utf-8") as fh, db.engine.begin() as conn:
+                    conn.exec_driver_sql(fh.read())
         except Exception as e:
             app.logger.warning("[auto-migrate] seguimiento failed (retry on next boot): %s", e)
 
@@ -792,7 +802,8 @@ def _estado_seguimiento(lead, hoy):
     from seguimiento_fechas import fecha_mx
     if lead.etapa_pipeline in (EtapaPipeline.CIERRE_GANADO, EtapaPipeline.CIERRE_PERDIDO):
         return None, ""
-    if not lead.proximo_contacto:
+    # Sin texto no hay próximo paso real (p. ej. fechas viejas de la cadencia).
+    if not lead.proximo_contacto or not (lead.proximo_paso or "").strip():
         return "sin_paso", ""
     dia = fecha_mx(lead.proximo_contacto)
     txt = f"{dia.day} {_MESES_CORTOS[dia.month - 1]}"

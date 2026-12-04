@@ -104,7 +104,42 @@ def _correo(vendedor, cliente, asunto):
         subject=asunto, snippet="..."))
 
 
-def test_contexto_respeta_correos_privados(app):
+def test_contexto_sin_correos_si_la_pantalla_de_correos_esta_apagada(app, monkeypatch):
+    """Hoy nadie puede ver correos en el CRM: la IA tampoco."""
+    import blueprints.sales_emails as SE
+    monkeypatch.setattr(SE, "EMAIL_OUTBOX_ENABLED", False)
+    monkeypatch.setattr(SE, "EMAIL_INBOX_ENABLED", False)
+    with app.test_request_context():
+        from flask import session
+        v = f.vendedor(nombre="V")
+        lead = f.lead(propietario=v)
+        lead.email = "cliente@empresa.test"
+        _correo(v, "cliente@empresa.test", "Oculto")
+        db.session.commit()
+        session["user_id"] = str(uuid.uuid4())
+        session["user_rol"] = "developer"
+        assert ayuda_cierre.armar_contexto(lead)["correos"] == []
+
+
+def test_contexto_sin_correos_para_quien_no_es_admin(app, monkeypatch):
+    import blueprints.sales_emails as SE
+    monkeypatch.setattr(SE, "EMAIL_OUTBOX_ENABLED", True)
+    with app.test_request_context():
+        from flask import session
+        v = f.vendedor(nombre="V")
+        lead = f.lead(propietario=v)
+        lead.email = "cliente@empresa.test"
+        _correo(v, "cliente@empresa.test", "Enviado")
+        db.session.commit()
+        session["user_id"] = str(uuid.uuid4())
+        session["user_rol"] = "vendedor"
+        session["usuario_id"] = str(v.id)
+        assert ayuda_cierre.armar_contexto(lead)["correos"] == []
+
+
+def test_contexto_respeta_correos_privados(app, monkeypatch):
+    import blueprints.sales_emails as SE
+    monkeypatch.setattr(SE, "EMAIL_OUTBOX_ENABLED", True)   # como si la pantalla mostrara enviados
     with app.test_request_context():
         from flask import session
         dueno = f.login(nombre="Dueño de correos")

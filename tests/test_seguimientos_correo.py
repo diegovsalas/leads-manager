@@ -117,3 +117,45 @@ def test_tarea_registrada():
     t = TAREAS["seguimientos-diarios"]
     assert t.trigger == ("cron", {"day_of_week": "mon-fri", "hour": 13, "minute": 30})
     assert t.requiere == ("RESEND_API_KEY",)
+
+
+def test_fecha_sin_texto_cuenta_como_sin_paso(app):
+    """Fechas viejas de la cadencia sin texto: no hay un próximo paso real."""
+    with app.app_context():
+        import seguimientos
+        v, _ = _con_cuenta("Vieja cadencia")
+        l = _lead(v, "Solo fecha", HOY - timedelta(days=3))
+        l.proximo_paso = None
+        db.session.commit()
+        p = seguimientos.pendientes_de(v.id, HOY)
+        assert [x.nombre for x in p["sin_paso"]] == ["Solo fecha"] and p["vencidos"] == []
+
+
+def test_un_vendedor_con_error_no_detiene_a_los_demas(app, monkeypatch):
+    with app.app_context():
+        import seguimientos
+        v1, _ = _con_cuenta("Roto")
+        v2, c2 = _con_cuenta("Bien")
+        _lead(v1, "A", HOY)
+        _lead(v2, "B", HOY)
+        real = seguimientos.pendientes_de
+        def falla(uid, hoy):
+            if uid == v1.id:
+                raise ValueError("dato raro")
+            return real(uid, hoy)
+        monkeypatch.setattr(seguimientos, "pendientes_de", falla)
+        envios = _Envios()
+        assert seguimientos.enviar_diarios(hoy=HOY, enviar=envios) == 1
+        assert envios.enviados[0]["to"] == [c2.correo]
+
+
+def test_pausa_entre_envios_por_limite_de_resend(app, monkeypatch):
+    with app.app_context():
+        import seguimientos
+        pausas = []
+        monkeypatch.setattr(seguimientos, "_pausa", lambda: pausas.append(1))
+        for n in ("Uno", "Dos", "Tres"):
+            v, _ = _con_cuenta(n)
+            _lead(v, n, HOY)
+        assert seguimientos.enviar_diarios(hoy=HOY, enviar=_Envios()) == 3
+        assert len(pausas) >= 2

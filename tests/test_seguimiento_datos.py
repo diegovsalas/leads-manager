@@ -34,3 +34,13 @@ def test_borrar_lead_borra_sus_contactos(app):
         assert LeadContacto.query.count() == 0
         log = ActividadLog.query.filter_by(accion="eliminar", entidad="lead").one()
         assert "contactos registrados: 1" in log.detalle
+
+
+def test_tarjeta_con_fecha_sin_texto_es_sin_paso(app):
+    with app.app_context():
+        from datetime import date, datetime, timezone
+        from avantex_crm import _estado_seguimiento
+        lead = f.lead()
+        lead.proximo_contacto = datetime(2026, 12, 1, 15, tzinfo=timezone.utc)
+        lead.proximo_paso = None
+        assert _estado_seguimiento(lead, date(2026, 12, 7))[0] == "sin_paso"

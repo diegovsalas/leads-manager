@@ -40,12 +40,23 @@ def _abiertos(usuario_id):
             .all())
 
 
+def _tiene_paso(l):
+    """Próximo paso real: fecha y texto (fechas viejas de la cadencia no cuentan)."""
+    return bool(l.proximo_contacto and (l.proximo_paso or "").strip())
+
+
+def _pausa():
+    """Resend permite ~2 envíos por segundo."""
+    import time
+    time.sleep(0.6)
+
+
 def pendientes_de(usuario_id, hoy: date) -> dict:
     """Leads abiertos del vendedor: para hoy, vencidos y sin próximo paso
     (estos últimos, los 10 de mayor valor estimado)."""
     hoy_l, vencidos, sin_paso = [], [], []
     for l in _abiertos(usuario_id):
-        if not l.proximo_contacto:
+        if not _tiene_paso(l):
             sin_paso.append(l)
             continue
         dia = fecha_mx(l.proximo_contacto)
@@ -121,20 +132,23 @@ def enviar_diarios(hoy: date | None = None, enviar=None) -> int:
                                 .distinct().all())]
     enviados = 0
     for usuario_id in con_leads:
-        cuenta = _cuenta_de(usuario_id)
-        if not cuenta:
-            continue
-        p = pendientes_de(usuario_id, hoy)
-        total = len(p["hoy"]) + len(p["vencidos"]) + len(p["sin_paso"])
-        if not total:
-            continue
-        try:
+        try:   # un vendedor con un dato raro no detiene a los demás
+            cuenta = _cuenta_de(usuario_id)
+            if not cuenta:
+                continue
+            p = pendientes_de(usuario_id, hoy)
+            total = len(p["hoy"]) + len(p["vencidos"]) + len(p["sin_paso"])
+            if not total:
+                continue
+            if enviados:
+                _pausa()
             enviar({"from": FROM_EMAIL, "to": [cuenta.correo],
                     "subject": f"Tus seguimientos de hoy — {total} pendientes",
                     "html": html_diario(cuenta.nombre, p, hoy)})
             enviados += 1
         except Exception as e:
-            log.warning("seguimientos: no se mandó a %s: %s", cuenta.correo, e)
+            db.session.rollback()
+            log.warning("seguimientos: no se mandó a %s: %s", usuario_id, e)
     log.info("seguimientos: %d correos diarios", enviados)
     return enviados
 
@@ -179,8 +193,8 @@ def resumen_vendedor(usuario_id, hoy: date) -> dict:
     from models import LeadContacto
     from seguimiento_fechas import ZONA
     abiertos = _abiertos(usuario_id)
-    vencidos = sum(1 for l in abiertos if l.proximo_contacto and fecha_mx(l.proximo_contacto) < hoy)
-    sin_paso = sum(1 for l in abiertos if not l.proximo_contacto)
+    vencidos = sum(1 for l in abiertos if _tiene_paso(l) and fecha_mx(l.proximo_contacto) < hoy)
+    sin_paso = sum(1 for l in abiertos if not _tiene_paso(l))
     desde = datetime.combine(hoy - timedelta(days=7), time(0), tzinfo=ZONA)
     contactos = (LeadContacto.query.join(Lead, Lead.id == LeadContacto.lead_id)
                  .filter(Lead.usuario_asignado_id == usuario_id, LeadContacto.fecha >= desde)
@@ -232,9 +246,16 @@ def enviar_semanal(hoy: date | None = None, enviar=None) -> int:
 
     enviados = 0
     for correo, unidades in destinatarios_semanal().items():
-        tablas = "".join(_tabla_unidad(u, filas_de(u)) for u in unidades if filas_de(u))
+        try:
+            tablas = "".join(_tabla_unidad(u, filas_de(u)) for u in unidades if filas_de(u))
+        except Exception as e:
+            db.session.rollback()
+            log.warning("seguimientos: resumen semanal falló para %s: %s", correo, e)
+            continue
         if not tablas:
             continue
+        if enviados:
+            _pausa()
         html = ("<div style=\"font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:640px;color:#37352f\">"
                 f"<p style='font-size:14px'>Seguimientos de tu equipo, semana del {_fecha_txt(hoy)}.</p>"
                 + tablas +

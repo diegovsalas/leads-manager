@@ -99,12 +99,17 @@ def armar_contexto(lead) -> dict:
 
     correos = []
     if lead.email:
-        from blueprints.sales_emails import _vendedor_ids_visibles
-        visibles = _vendedor_ids_visibles()
+        # Misma regla completa que la pantalla de correos: solo admins, solo
+        # las direcciones habilitadas (hoy ninguna) y solo vendedores visibles.
+        from blueprints.auth import is_admin_role
+        from blueprints.sales_emails import _direcciones_visibles, _vendedor_ids_visibles
+        direcciones = _direcciones_visibles() if is_admin_role() else []
+        visibles = _vendedor_ids_visibles() if direcciones else []
         email = lead.email.strip().lower()
         if visibles:
             filas = (SalesEmail.query
                      .filter(SalesEmail.vendedor_id.in_(visibles),
+                             SalesEmail.direccion.in_(direcciones),
                              or_(db.func.lower(SalesEmail.from_email) == email,
                                  SalesEmail.to_emails.any(email)))
                      .order_by(SalesEmail.sent_at.desc()).limit(10).all())
