@@ -487,6 +487,24 @@ class LeadContacto(db.Model):
             "fecha": self.fecha.isoformat() if self.fecha else None,
         }
 
+
+class MetaFormulario(db.Model):
+    """FIX-2026-12-04: unidad de cada formulario de Meta Lead Ads.
+
+    Meta no manda el ID de campaña en los leads, así que el registro de
+    campañas (meta_campaigns) no aplicaba y los leads entraban sin unidad.
+    El formulario sí llega siempre: con esto cada lead toma su unidad.
+    """
+    __tablename__ = "meta_formularios"
+
+    form_id = db.Column(db.String(40), primary_key=True)
+    marca = db.Column(db.String(80), nullable=False)
+    fecha_creacion = db.Column(db.DateTime(timezone=True), default=_utcnow, nullable=False,
+                               server_default=db.func.now())
+
+    def to_dict(self):
+        return {"form_id": self.form_id, "marca": self.marca}
+
 class MensajeWhatsapp(db.Model):
     __tablename__ = "mensajes_whatsapp"
 

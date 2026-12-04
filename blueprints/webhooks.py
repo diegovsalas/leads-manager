@@ -105,6 +105,12 @@ def _procesar_lead_meta(lead_data: dict):
 
     # Detectar marca de interés (puede venir como campo personalizado del form)
     marca = campos.get("marca_interes") or campos.get("brand", "")
+    # FIX-2026-12-04: este camino nunca usaba el registro de campañas. Mismo
+    # orden que el sondeo: campaña registrada, formulario, palabras clave.
+    import meta_campaign_registry, meta_unidad
+    _reg = {"marca_interes": marca}
+    meta_campaign_registry.aplicar_a_lead(_reg, lead_data.get("campaign_id"))
+    marca = meta_unidad.detectar(_reg.get("marca_interes"), lead_data.get("form_id"), campos)
 
     # ── Intentar asignación automática Round-Robin ──
     from asignacion import asignar_lead_comercial

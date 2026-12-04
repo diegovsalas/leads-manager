@@ -170,3 +170,57 @@ def list_unregistered():
         })
     out.sort(key=lambda x: x["leads_count"], reverse=True)
     return jsonify({"unregistered": out})
+
+
+# ── Formularios de Meta → unidad (FIX-2026-12-04) ───────────────────
+#
+# Meta no manda el ID de campaña en los leads; el formulario sí. Cada
+# formulario se registra con su unidad y los leads toman la unidad de ahí.
+
+@meta_campaigns_bp.route("/formularios", methods=["GET"])
+def list_formularios():
+    """Formularios que han traído leads, con su unidad y cuántos leads siguen sin unidad."""
+    from models import MetaFormulario
+    registrados = {r.form_id: r.marca for r in MetaFormulario.query.all()}
+    sin_un = func.coalesce(Lead.marca_interes, "") == ""
+    filas = (db.session.query(Lead.meta_form_id, func.count(Lead.id),
+                              func.count(Lead.id).filter(sin_un),
+                              func.max(Lead.fecha_creacion))
+             .filter(Lead.meta_form_id.isnot(None))
+             .group_by(Lead.meta_form_id).all())
+    out = [{"form_id": fid, "marca": registrados.get(fid), "leads": int(n),
+            "sin_unidad": int(s), "ultimo_lead": u.isoformat() if u else None}
+           for fid, n, s, u in filas]
+    vistos = {o["form_id"] for o in out}
+    out += [{"form_id": fid, "marca": m, "leads": 0, "sin_unidad": 0, "ultimo_lead": None}
+            for fid, m in registrados.items() if fid not in vistos]
+    out.sort(key=lambda x: (x["marca"] is not None, -x["sin_unidad"], -x["leads"]))
+    return jsonify({"formularios": out})
+
+
+@meta_campaigns_bp.route("/formularios/<form_id>", methods=["PUT"])
+def asignar_formulario(form_id):
+    """Registra la unidad de un formulario y se la pone a sus leads sin unidad.
+    No cambia vendedor (decisión de Diego: los viejos los reparte el gerente)."""
+    from models import MetaFormulario
+    from un_filter import normalizar_un
+    from actividad import log_actividad
+    marca = normalizar_un((request.get_json() or {}).get("marca"))
+    if not marca or marca == "Nexo":
+        return jsonify({"error": "Unidad inválida"}), 400
+    form_id = str(form_id).strip()[:40]
+    fila = db.session.get(MetaFormulario, form_id)
+    antes = fila.marca if fila else None
+    if fila:
+        fila.marca = marca
+    else:
+        db.session.add(MetaFormulario(form_id=form_id, marca=marca))
+    n = (Lead.query
+         .filter(Lead.meta_form_id == form_id, func.coalesce(Lead.marca_interes, "") == "")
+         .update({Lead.marca_interes: marca, Lead.marcas_interes: [marca]},
+                 synchronize_session=False))
+    db.session.commit()
+    log_actividad("editar", "meta_formulario", None,
+                  f"Formulario Meta {form_id}: {antes or 'sin unidad'} → {marca}; "
+                  f"{n} leads sin unidad pasaron a {marca}")
+    return jsonify({"form_id": form_id, "marca": marca, "actualizados": n})

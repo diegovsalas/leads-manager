@@ -142,6 +142,20 @@ def _run_pending_migrations(app):
         except Exception as e:
             app.logger.warning("[auto-migrate] seguimiento failed (retry on next boot): %s", e)
 
+        # ─── meta_formularios (FIX-2026-12-04): unidad por formulario de Meta ───
+        try:
+            with db.engine.begin() as conn:
+                existe = conn.execute(text(
+                    "SELECT 1 FROM information_schema.tables WHERE table_name = 'meta_formularios'"
+                )).first()
+            if not existe:
+                sql_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                        "migraciones", "sql", "20261204_meta_formularios.sql")
+                with open(sql_path, encoding="utf-8") as fh, db.engine.begin() as conn:
+                    conn.exec_driver_sql(fh.read())
+        except Exception as e:
+            app.logger.warning("[auto-migrate] meta_formularios failed (retry on next boot): %s", e)
+
         # ─── cs_accounts.ejecutivo_id (FEAT-2026-09-30) ───
         try:
             with db.engine.begin() as conn:

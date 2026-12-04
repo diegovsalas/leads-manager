@@ -2145,6 +2145,17 @@ fbq('track','PageView');
     <span id="campanas-status" style="margin-left:auto;font-size:12px;color:var(--text2);"></span>
   </div>
   <div style="padding:0 48px 20px;">
+    <!-- FIX-2026-12-04: Meta no manda el ID de campaña; la unidad sale del formulario -->
+    <div class="dash-card" style="margin-bottom:20px;">
+      <div class="dash-card-title">📋 Formularios de Meta</div>
+      <p style="font-size:12px;color:var(--text2);padding:0 16px 8px;">Meta no envía el ID de campaña con los leads, así que la unidad sale del formulario. Asigna la unidad de cada formulario: los leads nuevos entran con esa unidad y los que ya están sin unidad la reciben al guardar (sin cambiar vendedor). Si un formulario no está asignado, se usan palabras clave (“aroma”, “negocio” → Aromatex).</p>
+      <div class="table-wrap"><table>
+        <thead><tr>
+          <th>Formulario</th><th style="text-align:right;">Leads</th><th style="text-align:right;">Sin unidad</th><th>Último lead</th><th>Unidad</th><th></th>
+        </tr></thead>
+        <tbody id="formularios-tbody"></tbody>
+      </table></div>
+    </div>
     <div class="dash-card">
       <div class="dash-card-title">Registry actual</div>
       <div class="table-wrap"><table>
@@ -3758,8 +3769,36 @@ async function loadCampanas(){
     }
     if(!tb.innerHTML)tb.innerHTML='<tr><td colspan="9" style="color:var(--text2);text-align:center;padding:14px;">No hay campañas registradas. Da de alta una nueva con + Nueva campaña.</td></tr>';
     status.textContent=`${(d.campaigns||[]).length} campañas`;
-    loadCampanasUnregistered();
+    loadCampanasUnregistered(); loadMetaFormularios();
   }catch(e){status.textContent='Error: '+e.message;}
+}
+
+// FIX-2026-12-04: unidad por formulario de Meta.
+const _UNIDADES_FORM=['Aromatex','Pestex','Weldex','Café Origen'];
+async function loadMetaFormularios(){
+  const tb=document.getElementById('formularios-tbody'); if(!tb) return;
+  const d=await _api('/api/meta-campaigns/formularios');
+  if(!d){tb.innerHTML='<tr><td colspan="6" style="color:var(--red);text-align:center;padding:14px;">No se pudieron cargar los formularios</td></tr>';return;}
+  tb.innerHTML=(d.formularios||[]).map(x=>{
+    const id=_esc(x.form_id), sel=_UNIDADES_FORM.map(u=>`<option value="${u}"${u===x.marca?' selected':''}>${u}</option>`).join('');
+    return `<tr>
+      <td style="font-family:var(--mono);font-size:11px;">${id}</td>
+      <td style="text-align:right;">${x.leads}</td>
+      <td style="text-align:right;font-weight:600;color:${x.sin_unidad?'var(--red)':'var(--text2)'};">${x.sin_unidad}</td>
+      <td style="color:var(--text2);font-size:11px;">${x.ultimo_lead?_esc(x.ultimo_lead.slice(0,10)):'—'}</td>
+      <td><select class="form-select" id="form-un-${id}" style="font-size:12px;padding:3px 6px;">${x.marca?'':'<option value="">— Sin unidad —</option>'}${sel}</select></td>
+      <td><button class="btn${x.marca?'':' btn-filled'}" id="form-btn-${id}" onclick="guardarFormulario('${id}')" style="font-size:11px;padding:4px 10px;">Guardar</button></td>
+    </tr>`;}).join('') || '<tr><td colspan="6" style="color:var(--text2);text-align:center;padding:14px;">Todavía no hay leads de formularios de Meta</td></tr>';
+}
+async function guardarFormulario(formId){
+  const marca=document.getElementById('form-un-'+formId).value;
+  if(!marca){_nlToast('Elige la unidad',true);return;}
+  try{
+    const r=await _guardar('/api/meta-campaigns/formularios/'+encodeURIComponent(formId),{method:'PUT',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({marca})});
+    _nlToast(`Formulario en ${r.marca}: ${r.actualizados} leads sin unidad actualizados`);
+    loadMetaFormularios();
+  }catch(e){if(!e.sesion)_nlToast('No se guardó: '+e.message,true);}
 }
 
 async function loadCampanasUnregistered(){

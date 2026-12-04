@@ -189,6 +189,10 @@ def _create_lead_from_api(lead_data, page_name=""):
     # Enriquecer con el registry de campañas (override marca, default estado,
     # tag de unidad para reporting). No-op si la campaña no está registrada.
     meta_campaign_registry.aplicar_a_lead(datos, campaign_id)
+    # FIX-2026-12-04: Meta no manda campaign_id; si sigue sin unidad, la
+    # toma del formulario registrado o de las palabras clave.
+    import meta_unidad
+    datos["marca_interes"] = meta_unidad.detectar(datos.get("marca_interes"), form_id, campos)
     if datos.get("meta_campaign_nombre"):
         log.info(f"Lead {meta_lead_id} matcheó campaña registrada: {datos['meta_campaign_nombre']}")
 
