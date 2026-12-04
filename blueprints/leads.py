@@ -153,6 +153,24 @@ def listar_contactos(lead_id):
     return jsonify([c.to_dict() for c in filas])
 
 
+@leads_bp.route("/<uuid:lead_id>/ayuda-cierre", methods=["POST"])
+def ayuda_cierre_lead(lead_id):
+    """La IA propone el siguiente paso de un lead. No guarda ni envía nada."""
+    import os
+    import ayuda_cierre as AC
+    lead = db.session.get(Lead, lead_id)
+    if not lead or not puede_ver_lead(lead):
+        return jsonify({"error": "Lead no encontrado"}), 404
+    if not os.getenv("ANTHROPIC_API_KEY"):
+        return jsonify({"error": "La ayuda de IA no está configurada en el servidor."}), 503
+    try:
+        propuesta = AC.pedir_ayuda(AC.armar_contexto(lead), unidad=lead.marca_interes,
+                                   user_id=session.get("user_id"))
+    except AC.AyudaError as e:
+        return jsonify({"error": f"La IA no respondió: {e}. Intenta de nuevo."}), 502
+    return jsonify(propuesta)
+
+
 @leads_bp.route("/<uuid:lead_id>/contactos", methods=["POST"])
 def registrar_contacto(lead_id):
     """El vendedor registra un contacto de cualquier canal y deja el próximo paso."""
