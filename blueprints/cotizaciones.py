@@ -19,13 +19,30 @@ cotizaciones_bp = Blueprint("cotizaciones", __name__)
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
 
 
+# SECURITY-2026-12-05: ninguna ruta de cotizaciones revisaba de quién era el
+# lead. Cualquier usuario con sesión veía, generaba, descargaba y mandaba por
+# correo cotizaciones de leads ajenos. Misma regla que ver el lead.
+def _lead_visible(lead_id):
+    """El lead si la sesión puede verlo; None si no existe o no es suyo."""
+    from blueprints.leads import puede_ver_lead
+    lead = db.session.get(Lead, lead_id) if lead_id else None
+    return lead if lead and puede_ver_lead(lead) else None
+
+
+def _cotizacion_visible(cot_id):
+    cot = db.session.get(Cotizacion, cot_id)
+    if not cot or not _lead_visible(cot.lead_id):
+        return None
+    return cot
+
+
 @cotizaciones_bp.route("/preview/<uuid:lead_id>", methods=["GET"])
 def preview(lead_id):
     """
     Retorna datos pre-llenados del lead para que el vendedor confirme
     antes de generar la cotización.
     """
-    lead = db.session.get(Lead, lead_id)
+    lead = _lead_visible(lead_id)
     if not lead:
         return jsonify({"error": "Lead no encontrado"}), 404
 
@@ -68,7 +85,12 @@ def generar():
     if not lead_id:
         return jsonify({"error": "lead_id requerido"}), 400
 
-    lead = db.session.get(Lead, lead_id)
+    try:
+        import uuid as _uuid
+        _uuid.UUID(str(lead_id))
+    except (ValueError, TypeError):
+        return jsonify({"error": "Lead no encontrado"}), 404
+    lead = _lead_visible(lead_id)
     if not lead:
         return jsonify({"error": "Lead no encontrado"}), 404
 
@@ -127,7 +149,7 @@ def generar():
 @cotizaciones_bp.route("/<uuid:cot_id>/pdf", methods=["GET"])
 def descargar_pdf(cot_id):
     """Genera y descarga el PDF de una cotización."""
-    cot = db.session.get(Cotizacion, cot_id)
+    cot = _cotizacion_visible(cot_id)
     if not cot:
         return jsonify({"error": "Cotización no encontrada"}), 404
 
@@ -161,7 +183,7 @@ def enviar_correo(cot_id):
     if not RESEND_API_KEY:
         return jsonify({"error": "RESEND_API_KEY no configurada"}), 500
 
-    cot = db.session.get(Cotizacion, cot_id)
+    cot = _cotizacion_visible(cot_id)
     if not cot:
         return jsonify({"error": "Cotización no encontrada"}), 404
 
@@ -221,5 +243,7 @@ def enviar_correo(cot_id):
 @cotizaciones_bp.route("/lead/<uuid:lead_id>", methods=["GET"])
 def listar_por_lead(lead_id):
     """Lista cotizaciones de un lead."""
+    if not _lead_visible(lead_id):
+        return jsonify({"error": "Lead no encontrado"}), 404
     cots = Cotizacion.query.filter_by(lead_id=lead_id).order_by(Cotizacion.fecha.desc()).all()
     return jsonify([c.to_dict() for c in cots])

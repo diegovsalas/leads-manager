@@ -953,8 +953,10 @@ def delete_oportunidad(opp_id):
 def from_lead(lead_id):
     """Crea una Oportunidad pre-rellenada con datos del Lead. El body puede
     sobrescribir cualquier campo. Mantiene FK lead_id → traza el origen."""
+    from blueprints.leads import puede_ver_lead
     lead = db.session.get(Lead, lead_id)
-    if not lead:
+    # SECURITY-2026-12-05: solo desde un lead que la sesión puede ver.
+    if not lead or not puede_ver_lead(lead):
         return jsonify({"error": "Lead no encontrado"}), 404
     data = request.get_json() or {}
     account_id = data.get("account_id") or lead.account_id

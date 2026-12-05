@@ -1085,14 +1085,16 @@ def create_app():
         # Vendedores solo ven sus leads, perfiles admin/gerencia se filtran
         # por UN más abajo según su alcance.
         user_rol = session.get("user_rol", "")
-        if user_rol.upper() == "VENDEDOR":
-            usuario_id = session.get("usuario_id")
-            if usuario_id:
-                q = q.filter(Lead.usuario_asignado_id == usuario_id)
+        # SECURITY-2026-12-05: misma regla que la API. Antes un vendedor sin
+        # vendedor vinculado (usuario_id vacío) recibía el pipe completo.
+        from blueprints.auth import get_vendedor_filter, puede_reasignar
+        vid = get_vendedor_filter()
+        if vid:
+            q = q.filter(Lead.usuario_asignado_id == vid)
 
         # Admin filter por vendedor explícito vía query string ?vendedor=<uuid>
         filtro_vendedor = (request.args.get("vendedor") or "").strip()
-        if filtro_vendedor and user_rol.upper() != "VENDEDOR":
+        if filtro_vendedor and vid is None:
             if filtro_vendedor == "sin_asignar":
                 q = q.filter(Lead.usuario_asignado_id.is_(None))
             else:
@@ -1109,7 +1111,7 @@ def create_app():
 
         # Lista de vendedores para el dropdown (solo admins lo usan)
         vendedores_list = []
-        if user_rol.upper() != "VENDEDOR":
+        if vid is None:
             from models import RolComercial
             vendedores_list = (Usuario.query
                                .filter(Usuario.rol_comercial != RolComercial.TECNICO)
@@ -1222,6 +1224,7 @@ def create_app():
             mi_especialidad=mi_especialidad,
             meta_pixels=get_pixel_ids(),
             vendedores_list=vendedores_list,
+            puede_reasignar=puede_reasignar(),
             filtro_vendedor=filtro_vendedor,
         )
 

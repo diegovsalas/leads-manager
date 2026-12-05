@@ -132,6 +132,20 @@ def puede_ver_lead(lead) -> bool:
     return True
 
 
+def _sin_acceso(lead):
+    """SECURITY-2026-12-05: respuesta 403 si la sesión no puede tocar este
+    lead, None si sí. Misma regla que verlo (puede_ver_lead): el dueño, o
+    dirección dentro de su unidad.
+
+    Antes, editar (PUT) y borrar no revisaban nada, y mover / cerrar /
+    respaldo solo frenaban a un vendedor con sesión completa: un Super Admin
+    Pestex movía leads de Aromatex, y cualquier usuario reasignaba o editaba
+    montos y facturas de leads ajenos."""
+    if not puede_ver_lead(lead):
+        return jsonify({"error": "No tienes permisos sobre este lead"}), 403
+    return None
+
+
 @leads_bp.route("/<uuid:lead_id>", methods=["GET"])
 def obtener_lead(lead_id):
     lead = db.session.get(Lead, lead_id)
@@ -200,9 +214,33 @@ def registrar_contacto(lead_id):
     lead.fecha_ultimo_contacto = datetime.now(timezone.utc)
     lead.proximo_paso = proximo_paso
     lead.proximo_contacto = proximo
+
+    # FEAT-2026-12-05: desde Mi día, el primer contacto de un Nuevo Lead lo
+    # pasa a 1er Contacto en la misma transacción. Antes había que registrar
+    # el contacto y luego arrastrar la tarjeta en el Kanban; si nadie lo
+    # hacía, el lead seguía en "Sin contactar" aunque ya se le hubiera
+    # hablado, y la cadencia nunca arrancaba.
+    avanzo = False
+    if data.get("avanzar") and lead.etapa_pipeline == EtapaPipeline.NUEVO_LEAD:
+        lead.etapa_pipeline = EtapaPipeline.CONTACTO_1
+        lead.respondio_ultimo_contacto = False
+        avanzo = True
+        try:
+            from comisiones import registrar_avance
+            registrar_avance(lead, EtapaPipeline.CONTACTO_1.value,
+                             session.get("usuario_id") or lead.usuario_asignado_id)
+        except Exception as e:
+            current_app.logger.warning(f"[comisiones] atribución automática falló: {e}")
+
     db.session.commit()
     log_actividad("contacto", "lead", lead.id, f"{canal}: {resumen}")
-    return jsonify(c.to_dict()), 201
+    if avanzo:
+        log_actividad("mover", "lead", lead.id,
+                      f"{lead.nombre}: {EtapaPipeline.NUEVO_LEAD.value} → {EtapaPipeline.CONTACTO_1.value}")
+        socketio.emit("lead_movido", {"lead_id": str(lead.id),
+                                      "etapa_pipeline": EtapaPipeline.CONTACTO_1.value})
+        send_pipeline_event(lead, EtapaPipeline.CONTACTO_1.value)
+    return jsonify({**c.to_dict(), "etapa_pipeline": lead.etapa_pipeline.value}), 201
 
 
 @leads_bp.route("/", methods=["POST"])
@@ -728,10 +766,12 @@ def mover_lead(lead_id):
     if not lead:
         return jsonify({"error": "Lead no encontrado"}), 404
 
-    # SECURITY-2026-06-24: vendedor solo puede mover SUS leads
+    # SECURITY-2026-06-24: vendedor solo puede mover SUS leads.
+    # SECURITY-2026-12-05: y dirección solo los de su unidad.
     vendedor_id = get_vendedor_filter()
-    if vendedor_id and str(lead.usuario_asignado_id) != str(vendedor_id):
-        return jsonify({"error": "No tienes permisos sobre este lead"}), 403
+    bloqueo = _sin_acceso(lead)
+    if bloqueo:
+        return bloqueo
 
     data = request.get_json() or {}
     try:
@@ -831,8 +871,30 @@ def actualizar_lead(lead_id):
     lead = db.session.get(Lead, lead_id)
     if not lead:
         return jsonify({"error": "Lead no encontrado"}), 404
+    bloqueo = _sin_acceso(lead)
+    if bloqueo:
+        return bloqueo
 
     data = request.get_json() or {}
+
+    # SECURITY-2026-12-05: reasignar es de dirección y gerencia. Mandar el
+    # mismo dueño que ya tiene no es reasignar y se deja pasar.
+    if "usuario_asignado_id" in data:
+        nuevo = data.get("usuario_asignado_id") or None
+        actual = str(lead.usuario_asignado_id) if lead.usuario_asignado_id else None
+        if (str(nuevo) if nuevo else None) != actual:
+            from blueprints.auth import puede_reasignar
+            if not puede_reasignar():
+                return jsonify({"error": "Solo un gerente o admin puede reasignar leads. "
+                                         "Pídeselo a tu gerente."}), 403
+            if nuevo:
+                try:
+                    uuid.UUID(str(nuevo))
+                except (ValueError, TypeError):
+                    return jsonify({"error": "Vendedor inválido"}), 400
+                if not db.session.get(Usuario, nuevo):
+                    return jsonify({"error": "Vendedor no encontrado"}), 400
+            data["usuario_asignado_id"] = nuevo
 
     # FIX-2026-11-30: un PUT nunca desvincula la empresa por omisión. El
     # modal de edición mandaba account_id=null cuando no alcanzaba a
@@ -1023,6 +1085,10 @@ def eliminar_lead(lead_id):
     lead = db.session.get(Lead, lead_id)
     if not lead:
         return jsonify({"error": "Lead no encontrado"}), 404
+    # SECURITY-2026-12-05: un gerente de una unidad no borra leads de otra.
+    bloqueo = _sin_acceso(lead)
+    if bloqueo:
+        return bloqueo
 
     # FIX-2026-11-30: un trato ganado no se borra. Borrarlo se llevaba sus
     # respaldos de cierre (cierre_evidencias va en CASCADE) y dejaba la venta
@@ -1209,6 +1275,12 @@ def mis_leads_hoy():
     base_q = Lead.query
     if vendedor_id:
         base_q = base_q.filter_by(usuario_asignado_id=vendedor_id)
+    # SECURITY-2026-12-05: el alcance por unidad, igual que la lista de
+    # leads. Sin esto un Super Admin Pestex veía en Mi día los de Aromatex.
+    from blueprints.auth import effective_un_from_request, propios_fuera_de_alcance
+    from un_filter import filtrar_leads_por_un
+    base_q = filtrar_leads_por_un(base_q, Lead, effective_un_from_request(request.args.get("un")),
+                                  propios_de=propios_fuera_de_alcance())
 
     # Solo el 0 exacto significa "todas". Un valor negativo es basura de
     # entrada, no una peticion de volcar el equipo entero.
@@ -1272,10 +1344,25 @@ def mis_leads_hoy():
         Lead.etapa_pipeline.in_(etapas_negociacion),
     ).order_by(Lead.fecha_actualizacion.asc()))
 
+    # FEAT-2026-12-05: cada fila de "por vencer" dice cuándo y a dónde avanza
+    # sola. Misma regla que cadencia.check_cadencia(), que es la que la mueve.
+    from cadencia import CADENCIA
+
+    def _con_cadencia(lead):
+        d = lead.to_dict()
+        siguiente, horas = CADENCIA.get(lead.etapa_pipeline, (None, None))
+        ref = lead.fecha_ultimo_contacto or lead.fecha_actualizacion
+        if siguiente and ref:
+            if ref.tzinfo is None:
+                ref = ref.replace(tzinfo=timezone.utc)
+            d["cadencia_vence"] = (ref + timedelta(hours=horas)).isoformat()
+            d["cadencia_siguiente"] = siguiente.value
+        return d
+
     return jsonify({
         "para_hoy": [l.to_dict() for l in para_hoy],
         "sin_contactar": [l.to_dict() for l in sin_contactar],
-        "por_vencer": [l.to_dict() for l in por_vencer],
+        "por_vencer": [_con_cadencia(l) for l in por_vencer],
         "respondieron": [l.to_dict() for l in respondieron],
         "en_negociacion": [l.to_dict() for l in en_negociacion],
         "limite": limite,
@@ -1308,13 +1395,16 @@ def registrar_respuesta(lead_id):
     from datetime import datetime, timezone
 
     lead = db.session.get(Lead, lead_id)
-    if not lead:
+    # FIX-2026-12-05: ahora lo llama el botón "Respondió" de Mi día; misma
+    # regla de acceso que el resto de las acciones sobre un lead.
+    if not lead or not puede_ver_lead(lead):
         return jsonify({"error": "Lead no encontrado"}), 404
 
     lead.respondio_ultimo_contacto = True
     lead.fecha_ultimo_contacto = datetime.now(timezone.utc)
 
     db.session.commit()
+    log_actividad("respondio", "lead", lead.id, f"{lead.nombre}: respondió, se detiene la cadencia")
 
     return jsonify({
         "ok": True,
@@ -1322,6 +1412,29 @@ def registrar_respuesta(lead_id):
         "respondio": True,
         "etapa": lead.etapa_pipeline.value,
     })
+
+
+@leads_bp.route("/<uuid:lead_id>/posponer", methods=["POST"])
+def posponer_lead(lead_id):
+    """FEAT-2026-12-05: "Posponer" de Mi día. Solo mueve la fecha del próximo
+    contacto; el qué sigue se conserva. Ruta propia, y no el PUT general,
+    para que la acción rápida no pueda tocar ningún otro campo del lead."""
+    from seguimiento_fechas import parse_fecha_proximo
+
+    lead = db.session.get(Lead, lead_id)
+    if not lead or not puede_ver_lead(lead):
+        return jsonify({"error": "Lead no encontrado"}), 404
+    if lead.etapa_pipeline in ETAPAS_CERRADAS:
+        return jsonify({"error": "El lead ya está cerrado"}), 400
+    data = request.get_json() or {}
+    try:
+        lead.proximo_contacto = parse_fecha_proximo(data.get("proximo_contacto"))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    db.session.commit()
+    log_actividad("posponer", "lead", lead.id,
+                  f"{lead.nombre}: próximo contacto → {data.get('proximo_contacto')}")
+    return jsonify(lead.to_dict())
 
 
 # ══════════════════════════════════════════════
@@ -1653,10 +1766,10 @@ def cerrar_lead(lead_id):
     if not lead:
         return jsonify({"error": "Lead no encontrado"}), 404
 
-    # Un vendedor solo cierra sus propios leads.
-    vendedor_id = get_vendedor_filter()
-    if vendedor_id and str(lead.usuario_asignado_id) != str(vendedor_id):
-        return jsonify({"error": "No tienes permisos sobre este lead"}), 403
+    # Un vendedor solo cierra sus propios leads; dirección, los de su unidad.
+    bloqueo = _sin_acceso(lead)
+    if bloqueo:
+        return bloqueo
 
     out, status = cerrar_lead_core(
         lead, request.get_json() or {},
@@ -1869,10 +1982,9 @@ def evidencia_cierre_lead(lead_id):
     if not lead:
         return jsonify({"error": "Lead no encontrado"}), 404
 
-    from blueprints.auth import get_vendedor_filter
-    vendedor_id = get_vendedor_filter()
-    if vendedor_id and str(lead.usuario_asignado_id) != str(vendedor_id):
-        return jsonify({"error": "No tienes permisos sobre este lead"}), 403
+    bloqueo = _sin_acceso(lead)
+    if bloqueo:
+        return bloqueo
 
     unidades = [lead.marca_interes] + list(lead.marcas_interes or [])
     if request.method == "GET":

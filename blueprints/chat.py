@@ -9,10 +9,19 @@ logger = logging.getLogger(__name__)
 chat_bp = Blueprint("chat", __name__)
 
 
+# SECURITY-2026-12-05: el chat no revisaba de quién era el lead. Cualquier
+# usuario con sesión leía el WhatsApp de cualquier cliente y le escribía a
+# nombre de la empresa. Misma regla que ver el lead.
+def _lead_visible(lead_id):
+    from blueprints.leads import puede_ver_lead
+    lead = db.session.get(Lead, lead_id)
+    return lead if lead and puede_ver_lead(lead) else None
+
+
 @chat_bp.route("/<uuid:lead_id>/mensajes", methods=["GET"])
 def obtener_mensajes(lead_id):
     """Retorna el historial completo de mensajes de un lead."""
-    lead = db.session.get(Lead, lead_id)
+    lead = _lead_visible(lead_id)
     if not lead:
         return jsonify({"error": "Lead no encontrado"}), 404
 
@@ -29,7 +38,7 @@ def enviar_mensaje(lead_id):
     Body esperado: { "contenido": "Hola, ¿en qué te puedo ayudar?" }
     """
     import os
-    lead = db.session.get(Lead, lead_id)
+    lead = _lead_visible(lead_id)
     if not lead:
         return jsonify({"error": "Lead no encontrado"}), 404
 

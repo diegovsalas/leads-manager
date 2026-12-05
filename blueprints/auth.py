@@ -192,14 +192,36 @@ def require_role(roles):
     return decorator
 
 
+# SECURITY-2026-12-05: id que no corresponde a ningún vendedor. Lo recibe
+# quien no es de dirección y no tiene vendedor vinculado: filtra a nada.
+SIN_VENDEDOR = "00000000-0000-0000-0000-000000000000"
+
+
 def get_vendedor_filter():
     """
     Retorna el usuario_id del vendedor logueado para filtrar queries.
-    Si es super_admin, retorna None (ve todo).
+    Si es un rol de lectura comercial (dirección/gerencia), retorna None (ve todo).
+
+    SECURITY-2026-12-05: un rol que no es de dirección y no tiene vendedor
+    vinculado (usuario_id vacío en la sesión) recibía None, que en todo el
+    código significa "ve todo": veía, movía y cerraba los leads del equipo
+    entero. Ahora recibe SIN_VENDEDOR, que no empata con ningún lead.
+    Oportunidades ya lo hacía bien por su cuenta (_apply_role_scope).
     """
     if is_commercial_read_role():
         return None
-    return session.get("usuario_id")
+    return session.get("usuario_id") or SIN_VENDEDOR
+
+
+# SECURITY-2026-12-05: reasignar un lead cambia de quién es la comisión.
+# El PUT lo permitía a cualquier usuario con sesión, aunque el menú solo lo
+# ofrecía a dirección. Misma lista que puede borrar: dirección y gerencia;
+# revision_comercial solo lee.
+REASIGNAR_ROLES = ADMIN_ROLES | {"gerente_comercial_aromatex"}
+
+
+def puede_reasignar(role=None):
+    return rol_norm(role) in REASIGNAR_ROLES
 
 
 def is_kam():
