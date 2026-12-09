@@ -1346,10 +1346,19 @@ def mis_leads_hoy():
 
     # FEAT-2026-12-05: cada fila de "por vencer" dice cuándo y a dónde avanza
     # sola. Misma regla que cadencia.check_cadencia(), que es la que la mueve.
+    #
+    # FIX-2026-12-09: solo si la cadencia de verdad corre. Con la tarea
+    # pausada, Mi día decía "se cierra como perdido en 4 h" y nada lo cerraba:
+    # pasada la hora, el texto se quedaba en "en los próximos minutos" para
+    # siempre. Una urgencia que no se cumple enseña a ignorar las demás.
     from cadencia import CADENCIA
+    from tareas import TAREAS
+    cadencia_activa = TAREAS["cadencia"].disponible()
 
     def _con_cadencia(lead):
         d = lead.to_dict()
+        if not cadencia_activa:
+            return d
         siguiente, horas = CADENCIA.get(lead.etapa_pipeline, (None, None))
         ref = lead.fecha_ultimo_contacto or lead.fecha_actualizacion
         if siguiente and ref:
@@ -1366,6 +1375,7 @@ def mis_leads_hoy():
         "respondieron": [l.to_dict() for l in respondieron],
         "en_negociacion": [l.to_dict() for l in en_negociacion],
         "limite": limite,
+        "cadencia_activa": cadencia_activa,
         "resumen": {
             "para_hoy": n_hoy,
             "sin_contactar": n_sin,
