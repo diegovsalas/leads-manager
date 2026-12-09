@@ -147,14 +147,33 @@ def test_vendedor_no_pospone_lead_ajeno(app):
 
 # ─── Motivo de "por vencer" ───
 
-def test_por_vencer_trae_cuando_y_a_donde_avanza(app):
+def test_por_vencer_trae_cuando_y_a_donde_avanza(app, monkeypatch):
+    from tareas import TAREAS
+    monkeypatch.setattr(TAREAS["cadencia"], "activa", True)
     with app.app_context():
         hace = datetime.now(timezone.utc) - timedelta(hours=30)
         f.lead(etapa=EtapaPipeline.CONTACTO_4, respondio_ultimo_contacto=False,
                fecha_ultimo_contacto=hace)
         r = _admin(app).get("/api/leads/mis-leads-hoy")
         assert r.status_code == 200
+        assert r.get_json()["cadencia_activa"] is True
         fila = r.get_json()["por_vencer"][0]
         assert fila["cadencia_siguiente"] == "Cerrado Perdido"
         vence = datetime.fromisoformat(fila["cadencia_vence"])
         assert abs(vence - (hace + timedelta(hours=48))) < timedelta(seconds=1)
+
+
+def test_por_vencer_sin_cuenta_regresiva_si_la_cadencia_esta_pausada(app, monkeypatch):
+    """FIX-2026-12-09: con la tarea pausada, Mi día anunciaba "se cierra como
+    perdido en 4 h" y nada lo cerraba. Pausada, no hay fecha que prometer."""
+    from tareas import TAREAS
+    monkeypatch.setattr(TAREAS["cadencia"], "activa", False)
+    with app.app_context():
+        hace = datetime.now(timezone.utc) - timedelta(hours=30)
+        f.lead(etapa=EtapaPipeline.CONTACTO_4, respondio_ultimo_contacto=False,
+               fecha_ultimo_contacto=hace)
+        datos = _admin(app).get("/api/leads/mis-leads-hoy").get_json()
+        assert datos["cadencia_activa"] is False
+        fila = datos["por_vencer"][0]
+        assert "cadencia_vence" not in fila
+        assert "cadencia_siguiente" not in fila

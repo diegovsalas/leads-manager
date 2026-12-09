@@ -5,6 +5,7 @@ Cotizaciones PDF — Grupo Avantex
 - Generate: crea PDF y lo almacena
 - Send: envía por correo (Resend) y/o WhatsApp
 """
+from acceso_leads import con_acceso_a_lead
 import os
 import base64
 from datetime import datetime, timezone
@@ -37,6 +38,7 @@ def _cotizacion_visible(cot_id):
 
 
 @cotizaciones_bp.route("/preview/<uuid:lead_id>", methods=["GET"])
+@con_acceso_a_lead()
 def preview(lead_id):
     """
     Retorna datos pre-llenados del lead para que el vendedor confirme
@@ -241,6 +243,7 @@ def enviar_correo(cot_id):
 
 
 @cotizaciones_bp.route("/lead/<uuid:lead_id>", methods=["GET"])
+@con_acceso_a_lead()
 def listar_por_lead(lead_id):
     """Lista cotizaciones de un lead."""
     if not _lead_visible(lead_id):

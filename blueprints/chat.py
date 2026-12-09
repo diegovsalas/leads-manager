@@ -1,4 +1,5 @@
 # blueprints/chat.py
+from acceso_leads import con_acceso_a_lead
 import logging
 import requests
 from flask import Blueprint, request, jsonify, current_app
@@ -19,6 +20,7 @@ def _lead_visible(lead_id):
 
 
 @chat_bp.route("/<uuid:lead_id>/mensajes", methods=["GET"])
+@con_acceso_a_lead()
 def obtener_mensajes(lead_id):
     """Retorna el historial completo de mensajes de un lead."""
     lead = _lead_visible(lead_id)
@@ -30,6 +32,7 @@ def obtener_mensajes(lead_id):
 
 
 @chat_bp.route("/<uuid:lead_id>/enviar", methods=["POST"])
+@con_acceso_a_lead()
 def enviar_mensaje(lead_id):
     """
     Envía un mensaje de texto al lead por WhatsApp.

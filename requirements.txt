@@ -16,6 +16,9 @@ python-dotenv>=1.0
 requests>=2.31
 gevent>=23.0
 gevent-websocket>=0.10
+# Cola de Socket.IO entre el proceso web y worker_tareas.py. Solo se usa si
+# SOCKETIO_MESSAGE_QUEUE está puesta.
+redis>=5.0
 psycogreen>=1.0.2
 gunicorn[gevent]>=21.2
 apscheduler>=3.10

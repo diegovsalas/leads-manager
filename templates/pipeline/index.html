@@ -801,7 +801,7 @@ fbq('track','PageView');
   <div id="mihoy-stats">
     <button type="button" class="metric-card mh-stat" id="mh-hoy-card" style="border-left:3px solid var(--accent);" onclick="mhIrA('hoy')"><div class="metric-label">Para hoy</div><div class="metric-value" id="mh-hoy">0</div></button>
     <button type="button" class="metric-card mh-stat" id="mh-sin-card" style="border-left:3px solid #90b1ef;" onclick="mhIrA('sin')"><div class="metric-label">Sin contactar</div><div class="metric-value" id="mh-sin">0</div></button>
-    <button type="button" class="metric-card mh-stat" id="mh-vencer-card" style="border-left:3px solid #608ee6;" onclick="mhIrA('vencer')"><div class="metric-label">Por vencer cadencia</div><div class="metric-value" id="mh-vencer">0</div></button>
+    <button type="button" class="metric-card mh-stat" id="mh-vencer-card" style="border-left:3px solid #608ee6;" onclick="mhIrA('vencer')"><div class="metric-label" id="mh-vencer-label">Por vencer cadencia</div><div class="metric-value" id="mh-vencer">0</div></button>
     <button type="button" class="metric-card mh-stat" id="mh-resp-card" style="border-left:3px solid #3068db;" onclick="mhIrA('resp')"><div class="metric-label">Respondieron</div><div class="metric-value" id="mh-resp">0</div></button>
     <button type="button" class="metric-card mh-stat" id="mh-neg-card" style="border-left:3px solid #0543be;" onclick="mhIrA('neg')"><div class="metric-label">En negociación</div><div class="metric-value" id="mh-neg">0</div></button>
   </div>
@@ -820,7 +820,7 @@ fbq('track','PageView');
     </div>
 
     <div id="mh-vencer-section" style="margin-bottom:24px;">
-      <div id="mh-vencer-head" style="font-size:16px;font-weight:700;margin-bottom:8px;color:#608ee6;display:flex;align-items:center;gap:8px;"><svg viewBox="0 0 24 24" aria-hidden="true" style="width:17px;height:17px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg> Por vencer cadencia <span style="font-size:12px;font-weight:400;color:var(--text3);">— No respondieron, próximos a avanzar automáticamente</span></div>
+      <div id="mh-vencer-head" style="font-size:16px;font-weight:700;margin-bottom:8px;color:#608ee6;display:flex;align-items:center;gap:8px;"><svg viewBox="0 0 24 24" aria-hidden="true" style="width:17px;height:17px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg> <span id="mh-vencer-titulo">Por vencer cadencia</span> <span id="mh-vencer-sub" style="font-size:12px;font-weight:400;color:var(--text3);">— No respondieron, próximos a avanzar automáticamente</span></div>
       <div id="mh-vencer-list"></div>
     </div>
 
@@ -5754,7 +5754,16 @@ function _mhPinta(){
   // fijos, asi que con todo en cero la pantalla gritaba cuatro alarmas sobre
   // nada. De las cuatro, esta es la unica con consecuencia real —el lead
   // avanza solo si nadie lo toca— asi que es la unica que se pinta de estado.
-  const _hayVence = (s.por_vencer||0) > 0;
+  // FIX-2026-12-09: con la cadencia pausada nada avanza solo, así que esta
+  // sección deja de anunciar cuenta regresiva y de pintarse de alarma: son
+  // leads que no contestaron, y ya. El endpoint dice si corre.
+  const _cadOn = d.cadencia_activa !== false;
+  document.getElementById('mh-vencer-label').textContent = _cadOn ? 'Por vencer cadencia' : 'Sin respuesta';
+  document.getElementById('mh-vencer-titulo').textContent = _cadOn ? 'Por vencer cadencia' : 'Sin respuesta';
+  document.getElementById('mh-vencer-sub').textContent = _cadOn
+    ? '— No respondieron, próximos a avanzar automáticamente'
+    : '— Los contactaste y no han contestado. Insiste o márcalos como respondidos';
+  const _hayVence = _cadOn && (s.por_vencer||0) > 0;
   const _tarj = document.getElementById('mh-vencer-card');
   const _enc  = document.getElementById('mh-vencer-head');
   if(_tarj) _tarj.style.borderLeftColor = _hayVence ? 'var(--amber)' : '#608ee6';
@@ -5842,7 +5851,8 @@ function _mhMotivo(l,clave){
   }
   if(clave==='vencer'){
     const ult=l.fecha_ultimo_contacto?` · último contacto ${_mhHace(l.fecha_ultimo_contacto)}`:'';
-    if(!l.cadencia_vence) return {nivel:'aviso',txt:'Sin respuesta'+ult};
+    // Sin cadencia_vence: la cadencia está pausada (o la etapa no avanza sola).
+    if(!l.cadencia_vence) return {nivel:'aviso',txt:'No ha contestado'+ult};
     if(l.cadencia_siguiente==='Cerrado Perdido')
       return {nivel:'urgente',txt:`Se cierra como <b>perdido</b> ${_mhEn(l.cadencia_vence)} si no responde${ult}`};
     return {nivel:'aviso',txt:`Pasa a <b>${_esc(l.cadencia_siguiente)}</b> ${_mhEn(l.cadencia_vence)}${ult}`};
