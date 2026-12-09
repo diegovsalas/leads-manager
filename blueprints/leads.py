@@ -1,4 +1,5 @@
 # blueprints/leads.py
+from acceso_leads import con_acceso_a_lead, puede_ver_lead  # noqa: F401 (puede_ver_lead se importa desde aquí)
 import csv
 import io
 import re
@@ -117,19 +118,8 @@ def listar_leads():
     return jsonify([l.to_dict() for l in leads])
 
 
-def puede_ver_lead(lead) -> bool:
-    """¿La sesión actual puede ver este lead? Misma regla que GET /<id>."""
-    from blueprints.auth import (get_vendedor_filter, is_commercial_read_role,
-                                 allowed_units_for_role, es_lead_propio)
-    from un_filter import normalizar_un
-    owner = get_vendedor_filter()
-    if not is_commercial_read_role() and (not owner or str(lead.usuario_asignado_id) != str(owner)):
-        return False
-    units = allowed_units_for_role()
-    # FIX-2026-11-30: lo que tiene asignado lo abre aunque sea de otra unidad.
-    if units and not es_lead_propio(lead) and not any(normalizar_un(m) in units for m in [lead.marca_interes] + list(lead.marcas_interes or [])):
-        return False
-    return True
+# puede_ver_lead vive en acceso_leads.py (SECURITY-2026-12-09); se importa
+# arriba y se sigue pudiendo importar desde este módulo.
 
 
 def _sin_acceso(lead):
@@ -147,6 +137,7 @@ def _sin_acceso(lead):
 
 
 @leads_bp.route("/<uuid:lead_id>", methods=["GET"])
+@con_acceso_a_lead()
 def obtener_lead(lead_id):
     lead = db.session.get(Lead, lead_id)
     if not lead or not puede_ver_lead(lead):
@@ -157,6 +148,7 @@ def obtener_lead(lead_id):
 # ─── Seguimiento (FEAT-2026-12-04): contactos registrados del lead ───
 
 @leads_bp.route("/<uuid:lead_id>/contactos", methods=["GET"])
+@con_acceso_a_lead()
 def listar_contactos(lead_id):
     from models import LeadContacto
     lead = db.session.get(Lead, lead_id)
@@ -168,6 +160,7 @@ def listar_contactos(lead_id):
 
 
 @leads_bp.route("/<uuid:lead_id>/ayuda-cierre", methods=["POST"])
+@con_acceso_a_lead()
 def ayuda_cierre_lead(lead_id):
     """La IA propone el siguiente paso de un lead. No guarda ni envía nada."""
     import os
@@ -186,6 +179,7 @@ def ayuda_cierre_lead(lead_id):
 
 
 @leads_bp.route("/<uuid:lead_id>/contactos", methods=["POST"])
+@con_acceso_a_lead()
 def registrar_contacto(lead_id):
     """El vendedor registra un contacto de cualquier canal y deja el próximo paso."""
     from models import LeadContacto, CANALES_CONTACTO
@@ -760,6 +754,7 @@ def _aplicar_proximo_paso(lead, nueva_etapa, data):
 
 
 @leads_bp.route("/<uuid:lead_id>/mover", methods=["PATCH"])
+@con_acceso_a_lead(403)
 def mover_lead(lead_id):
     from blueprints.auth import get_vendedor_filter
     lead = db.session.get(Lead, lead_id)
@@ -867,6 +862,7 @@ def mover_lead(lead_id):
 
 
 @leads_bp.route("/<uuid:lead_id>", methods=["PUT"])
+@con_acceso_a_lead(403)
 def actualizar_lead(lead_id):
     lead = db.session.get(Lead, lead_id)
     if not lead:
@@ -1070,6 +1066,7 @@ def actualizar_lead(lead_id):
 
 
 @leads_bp.route("/<uuid:lead_id>", methods=["DELETE"])
+@con_acceso_a_lead(403)
 def eliminar_lead(lead_id):
     """Elimina un lead. Descubre dinámicamente todos los FKs a leads.id
     desde information_schema de la DB real y aplica SET NULL o DELETE
@@ -1397,6 +1394,7 @@ def icp_opciones():
 
 
 @leads_bp.route("/<uuid:lead_id>/registrar_respuesta", methods=["POST"])
+@con_acceso_a_lead()
 def registrar_respuesta(lead_id):
     """
     Registra que el lead respondió (mensaje entrante de WhatsApp).
@@ -1425,6 +1423,7 @@ def registrar_respuesta(lead_id):
 
 
 @leads_bp.route("/<uuid:lead_id>/posponer", methods=["POST"])
+@con_acceso_a_lead()
 def posponer_lead(lead_id):
     """FEAT-2026-12-05: "Posponer" de Mi día. Solo mueve la fecha del próximo
     contacto; el qué sigue se conserva. Ruta propia, y no el PUT general,
@@ -1454,6 +1453,7 @@ def posponer_lead(lead_id):
 # ══════════════════════════════════════════════
 @leads_bp.route("/<uuid:lead_id>/comision", methods=["GET"])
 @require_role(["super_admin"])
+@con_acceso_a_lead(403)
 def comision_lead(lead_id):
     """Devuelve la atribución del lead y el reparto que resultaría al
     cerrarlo. Sirve para revisar antes de que la venta se congele."""
@@ -1521,6 +1521,7 @@ def comision_lead(lead_id):
 
 @leads_bp.route("/<uuid:lead_id>/comision/atribucion", methods=["POST"])
 @require_role(["super_admin"])
+@con_acceso_a_lead(403)
 def fijar_atribucion_lead(lead_id):
     """Corrección manual de quién hizo cada etapa. Body: {etapa, usuario_id}.
     usuario_id vacío deja la etapa sin responsable (no se paga).
@@ -1582,6 +1583,7 @@ ORIGEN_A_COMISION = {
 
 @leads_bp.route("/<uuid:lead_id>/cierre/preview", methods=["POST"])
 @require_role(["super_admin"])
+@con_acceso_a_lead(403)
 def preview_cierre(lead_id):
     """Cómo quedaría la venta con los montos que se están capturando, antes
     de confirmar. No escribe nada."""
@@ -1769,6 +1771,7 @@ def recalcular_venta_de_lead(lead):
 
 
 @leads_bp.route("/<uuid:lead_id>/cerrar", methods=["POST"])
+@con_acceso_a_lead(403)
 def cerrar_lead(lead_id):
     """Ruta HTTP: resuelve el lead, valida permisos y delega en el core."""
     from blueprints.auth import get_vendedor_filter, is_admin_role
@@ -1980,6 +1983,7 @@ EXPORT_PIPE_COLUMNAS = [
 
 
 @leads_bp.route("/<uuid:lead_id>/evidencia-cierre", methods=["GET", "POST"])
+@con_acceso_a_lead(403)
 def evidencia_cierre_lead(lead_id):
     """Respaldo de la venta. GET lista lo cargado; POST sube archivos.
 
