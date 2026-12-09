@@ -897,7 +897,13 @@ def create_app():
 
     # ── Extensiones ────────────────────────────
     db.init_app(app)
-    socketio.init_app(app, cors_allowed_origins="*", async_mode="gevent")
+    # FEAT-2026-12-09: con las tareas en su propio proceso (worker_tareas.py),
+    # los avisos en vivo que emiten —"nuevo_lead" de Meta y LinkedIn, el
+    # cambio de etapa de la cadencia— tienen que cruzar de proceso. Con
+    # SOCKETIO_MESSAGE_QUEUE (una URL de Redis) web y worker comparten la
+    # cola; sin ella, todo sigue como antes dentro de un solo proceso.
+    socketio.init_app(app, cors_allowed_origins="*", async_mode="gevent",
+                      message_queue=os.getenv("SOCKETIO_MESSAGE_QUEUE") or None)
     limiter.init_app(app)
 
     # ── Chequeo de arranque: el respaldo de cierre necesita Storage ──
