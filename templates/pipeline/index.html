@@ -2191,6 +2191,25 @@ fbq('track','PageView');
     <span id="campanas-status" style="margin-left:auto;font-size:12px;color:var(--text2);"></span>
   </div>
   <div style="padding:0 48px 20px;">
+    <!-- FEAT-2026-12-14: Google Ads, formulario dentro del anuncio -->
+    <div class="dash-card" style="margin-bottom:20px;">
+      <div class="dash-card-title" style="display:flex;align-items:center;justify-content:space-between;">
+        <span>🔎 Google Ads — formulario del anuncio</span>
+        <button class="btn btn-filled" id="gads-conectar" onclick="abrirConectarGoogle()" style="font-size:12px;">+ Conectar campaña</button>
+      </div>
+      <p style="font-size:12px;color:var(--text2);padding:0 16px 8px;">Cada conexión da una URL y una clave para pegar en Google Ads (formulario del anuncio → <b>Integración de webhook</b>). Los leads entran solos con la unidad elegida y se reparten a un vendedor. Usa <b>Enviar datos de prueba</b> en Google para confirmar.</p>
+      <div id="gads-resultado" style="display:none;margin:0 16px 12px;padding:12px;border-radius:8px;background:var(--blue-bg);font-size:13px;">
+        <div style="font-weight:600;margin-bottom:6px;">Pega estos dos datos en Google Ads. La clave solo se muestra esta vez.</div>
+        <div class="form-group"><label class="form-label">URL del webhook</label>
+          <div style="display:flex;gap:6px;"><input class="form-input" id="gads-url" readonly style="font-family:var(--mono);font-size:12px;"><button class="btn" id="gads-copiar-url" onclick="copiarGoogle('gads-url')">Copiar</button></div></div>
+        <div class="form-group"><label class="form-label">Clave (google_key)</label>
+          <div style="display:flex;gap:6px;"><input class="form-input" id="gads-clave" readonly style="font-family:var(--mono);font-size:12px;"><button class="btn" id="gads-copiar-clave" onclick="copiarGoogle('gads-clave')">Copiar</button></div></div>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Conexión</th><th>Unidad</th><th>Clave</th><th style="text-align:right;">Leads</th><th>Último lead</th><th>Estado</th><th></th></tr></thead>
+        <tbody id="gads-tbody"></tbody>
+      </table></div>
+    </div>
     <!-- FIX-2026-12-04: Meta no manda el ID de campaña; la unidad sale del formulario -->
     <div class="dash-card" style="margin-bottom:20px;">
       <div class="dash-card-title">📋 Formularios de Meta</div>
@@ -2538,6 +2557,16 @@ fbq('track','PageView');
 .mv-chip:has(input:checked){background:var(--accent);color:#fff;border-color:var(--accent);}
 .mv-chip:has(input:checked) span{color:#fff;}
 </style>
+
+<!-- Modal: conectar campaña de Google Ads (FEAT-2026-12-14) -->
+<div class="modal-overlay" id="modal-gads"><div class="modal" style="max-width:420px;">
+  <div class="modal-title">Conectar campaña de Google Ads</div>
+  <div class="form-group"><label class="form-label">Nombre (para reconocerla)</label>
+    <input class="form-input" id="gads-nombre" maxlength="200" placeholder="Ej. Aromatex búsqueda CDMX"></div>
+  <div class="form-group"><label class="form-label">Unidad de los leads</label>
+    <select class="form-select" id="gads-marca"><option>Aromatex</option><option>Pestex</option><option>Weldex</option><option>Café Origen</option></select></div>
+  <div class="modal-actions"><button class="btn" onclick="document.getElementById('modal-gads').classList.remove('open')">Cancelar</button><button class="btn btn-filled" id="gads-guardar" onclick="conectarGoogle()">Conectar</button></div>
+</div></div>
 
 <!-- Modal: registrar contacto (FEAT-2026-12-04) -->
 <div class="modal-overlay" id="modal-contacto"><div class="modal" style="max-width:460px;">
@@ -3830,8 +3859,61 @@ async function loadCampanas(){
     }
     if(!tb.innerHTML)tb.innerHTML='<tr><td colspan="9" style="color:var(--text2);text-align:center;padding:14px;">No hay campañas registradas. Da de alta una nueva con + Nueva campaña.</td></tr>';
     status.textContent=`${(d.campaigns||[]).length} campañas`;
-    loadCampanasUnregistered(); loadMetaFormularios();
+    loadCampanasUnregistered(); loadMetaFormularios(); loadGoogleAds();
   }catch(e){status.textContent='Error: '+e.message;}
+}
+
+// FEAT-2026-12-14: conexiones de Google Ads (formulario del anuncio).
+async function loadGoogleAds(){
+  const tb=document.getElementById('gads-tbody'); if(!tb) return;
+  const d=await _api('/api/google-ads/conexiones');
+  if(!d){tb.innerHTML='<tr><td colspan="7" style="color:var(--red);text-align:center;padding:14px;">No se pudieron cargar las conexiones</td></tr>';return;}
+  const f=x=>x?_esc(new Date(x).toLocaleString('es-MX',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})):'—';
+  tb.innerHTML=(d.conexiones||[]).map(c=>{
+    const estado=!c.activa?'<span style="color:var(--text3);">Desactivada</span>'
+      :c.ultimo_lead_at?'<span style="color:var(--green);">Recibiendo leads</span>'
+      :c.ultima_prueba_at?'<span style="color:var(--green);">Prueba recibida '+f(c.ultima_prueba_at)+'</span>'
+      :'<span style="color:var(--amber);">Esperando la prueba de Google</span>';
+    return `<tr>
+      <td>${_esc(c.nombre)}</td><td>${_esc(c.marca)}</td>
+      <td style="font-family:var(--mono);font-size:11px;">…${_esc(c.clave_fin)}</td>
+      <td style="text-align:right;">${c.leads_recibidos}</td><td style="font-size:11px;color:var(--text2);">${f(c.ultimo_lead_at)}</td>
+      <td style="font-size:12px;">${estado}</td>
+      <td style="white-space:nowrap;"><button class="btn" style="font-size:11px;padding:3px 8px;" onclick="regenerarGoogle('${c.id}')">Nueva clave</button>
+        <button class="btn" style="font-size:11px;padding:3px 8px;" onclick="activarGoogle('${c.id}',${!c.activa})">${c.activa?'Desactivar':'Activar'}</button></td>
+    </tr>`;}).join('') || '<tr><td colspan="7" style="color:var(--text2);text-align:center;padding:14px;">Ninguna campaña conectada todavía</td></tr>';
+}
+function abrirConectarGoogle(){
+  document.getElementById('gads-nombre').value='';
+  document.getElementById('modal-gads').classList.add('open');
+  setTimeout(()=>document.getElementById('gads-nombre').focus(),50);
+}
+function _mostrarClaveGoogle(r){
+  document.getElementById('gads-url').value=r.url;
+  document.getElementById('gads-clave').value=r.clave;
+  document.getElementById('gads-resultado').style.display='block';
+}
+async function conectarGoogle(){
+  const nombre=document.getElementById('gads-nombre').value.trim(), marca=document.getElementById('gads-marca').value;
+  if(!nombre){_nlToast('Ponle un nombre a la conexión',true);return;}
+  try{
+    const r=await _guardar('/api/google-ads/conexiones',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({nombre,marca})});
+    document.getElementById('modal-gads').classList.remove('open');
+    _mostrarClaveGoogle(r); _nlToast('Conexión creada: copia la URL y la clave'); loadGoogleAds();
+  }catch(e){if(!e.sesion)_nlToast('No se creó: '+e.message,true);}
+}
+async function regenerarGoogle(id){
+  if(!confirm('¿Generar una clave nueva? La anterior deja de funcionar y hay que pegar la nueva en Google Ads.'))return;
+  try{const r=await _guardar('/api/google-ads/conexiones/'+id+'/regenerar',{method:'POST'}); _mostrarClaveGoogle(r); loadGoogleAds();}
+  catch(e){if(!e.sesion)_nlToast('No se generó: '+e.message,true);}
+}
+async function activarGoogle(id,activa){
+  try{await _guardar('/api/google-ads/conexiones/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({activa})}); loadGoogleAds();}
+  catch(e){if(!e.sesion)_nlToast('No se cambió: '+e.message,true);}
+}
+async function copiarGoogle(id){
+  try{await navigator.clipboard.writeText(document.getElementById(id).value);_nlToast('Copiado');}
+  catch{document.getElementById(id).select();_nlToast('Selecciónalo y cópialo a mano',true);}
 }
 
 // FIX-2026-12-04: unidad por formulario de Meta.

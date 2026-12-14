@@ -35,6 +35,7 @@ class OrigenLead(enum.Enum):
     CROSS_SELLING     = "Cross-selling"
     # FEAT-2026-10-16: un técnico detectó la necesidad en una visita.
     REFERIDO_OPERACIONES = "Referido operaciones"
+    GOOGLE_ADS        = "Google Ads"       # FEAT-2026-12-14: formulario dentro del anuncio
 
 
 class EtapaPipeline(enum.Enum):
@@ -297,6 +298,9 @@ class Lead(db.Model):
 
     # Metadatos Meta Ads
     meta_lead_id = db.Column(db.String(100), unique=True, nullable=True)
+    # FEAT-2026-12-14: leads del formulario dentro de anuncios de Google Ads.
+    google_lead_id = db.Column(db.String(100), unique=True, nullable=True)
+    google_campaign_id = db.Column(db.String(40), nullable=True)
     meta_form_id = db.Column(db.String(100), nullable=True)
     meta_ad_id = db.Column(db.String(100), nullable=True)
     meta_campaign = db.Column(db.String(200), nullable=True)
@@ -487,6 +491,34 @@ class LeadContacto(db.Model):
             "fecha": self.fecha.isoformat() if self.fecha else None,
         }
 
+
+
+class GoogleAdsConexion(db.Model):
+    """FEAT-2026-12-14: una conexión = una clave que se pega en el formulario de
+    un anuncio de Google Ads. Define la unidad de los leads que llegan con ella.
+    La clave se guarda con hash: se muestra completa una sola vez."""
+    __tablename__ = "google_ads_conexiones"
+
+    id = db.Column(UUID(as_uuid=True), primary_key=True, default=_genuuid)
+    nombre = db.Column(db.String(200), nullable=False)
+    marca = db.Column(db.String(80), nullable=False)
+    clave_hash = db.Column(db.String(64), nullable=False, unique=True)
+    clave_fin = db.Column(db.String(8), nullable=False)          # últimos caracteres, para reconocerla
+    activa = db.Column(db.Boolean, nullable=False, default=True, server_default="true")
+    leads_recibidos = db.Column(db.Integer, nullable=False, default=0, server_default="0")
+    ultimo_lead_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    ultima_prueba_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    fecha_creacion = db.Column(db.DateTime(timezone=True), default=_utcnow, nullable=False,
+                               server_default=db.func.now())
+
+    def to_dict(self):
+        iso = lambda d: d.isoformat() if d else None
+        return {"id": str(self.id), "nombre": self.nombre, "marca": self.marca,
+                "clave_fin": self.clave_fin, "activa": self.activa,
+                "leads_recibidos": self.leads_recibidos,
+                "ultimo_lead_at": iso(self.ultimo_lead_at),
+                "ultima_prueba_at": iso(self.ultima_prueba_at),
+                "fecha_creacion": iso(self.fecha_creacion)}
 
 class MetaFormulario(db.Model):
     """FIX-2026-12-04: unidad de cada formulario de Meta Lead Ads.

@@ -1108,3 +1108,16 @@ def shopify_form():
         # como filtramos, y un error le haria reintentar.
         return _cors(jsonify({"status": "ok"}))
     return _cors(jsonify({"status": "ok", "lead_id": str(lead.id)}))
+
+
+# ══════════════════════════════════════════════
+# GOOGLE ADS — formulario dentro del anuncio (FEAT-2026-12-14)
+# La clave (google_key) la genera el CRM al conectar la campaña en
+# Campañas → Google Ads; ver google_ads_leads.py.
+# ══════════════════════════════════════════════
+@webhooks_bp.route("/google-ads", methods=["POST"])
+@limiter.limit("120 per minute")
+def recibir_lead_google_ads():
+    import google_ads_leads
+    cuerpo, codigo = google_ads_leads.procesar(request.get_json(silent=True) or {})
+    return jsonify(cuerpo), codigo

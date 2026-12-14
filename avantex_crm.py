@@ -156,6 +156,22 @@ def _run_pending_migrations(app):
         except Exception as e:
             app.logger.warning("[auto-migrate] meta_formularios failed (retry on next boot): %s", e)
 
+        # ─── Google Ads (FEAT-2026-12-14): conexiones + columnas en leads ───
+        try:
+            with db.engine.begin() as conn:
+                falta = not conn.execute(text(
+                    "SELECT 1 FROM information_schema.tables WHERE table_name = 'google_ads_conexiones'"
+                )).first() or not conn.execute(text(
+                    "SELECT 1 FROM information_schema.columns WHERE table_name = 'leads' AND column_name = 'google_lead_id'"
+                )).first()
+            if falta:
+                sql_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                        "migraciones", "sql", "20261214_google_ads.sql")
+                with open(sql_path, encoding="utf-8") as fh, db.engine.begin() as conn:
+                    conn.exec_driver_sql(fh.read())
+        except Exception as e:
+            app.logger.warning("[auto-migrate] google_ads failed (retry on next boot): %s", e)
+
         # ─── cs_accounts.ejecutivo_id (FEAT-2026-09-30) ───
         try:
             with db.engine.begin() as conn:
@@ -952,6 +968,7 @@ def create_app():
     from blueprints.cs_extras     import touchpoints_bp, weekly_kpis_bp, assignments_bp
     from blueprints.scip          import scip_bp
     from blueprints.chatbot       import chatbot_bp
+    from blueprints.google_ads    import google_ads_bp
     from blueprints.oportunidades import oportunidades_bp
     from blueprints.accounts      import accounts_bp, contacts_bp
     from blueprints.meta_campaigns import meta_campaigns_bp
@@ -998,6 +1015,7 @@ def create_app():
     app.register_blueprint(assignments_bp,   url_prefix="/api/assignments")
     app.register_blueprint(scip_bp,          url_prefix="/api/scip")
     app.register_blueprint(chatbot_bp,       url_prefix="/api/chatbot")
+    app.register_blueprint(google_ads_bp,    url_prefix="/api/google-ads")
     app.register_blueprint(oportunidades_bp, url_prefix="/api/oportunidades")
     app.register_blueprint(accounts_bp,      url_prefix="/api/accounts")
     app.register_blueprint(contacts_bp,      url_prefix="/api/contacts")
@@ -1232,7 +1250,7 @@ def create_app():
     with app.app_context():
         db.create_all()
         # Agregar nuevos valores al enum origen_lead si no existen
-        for val in ("Upselling", "Cross-selling"):
+        for val in ("Upselling", "Cross-selling", "Google Ads"):
             try:
                 db.session.execute(db.text(f"ALTER TYPE origen_lead_enum ADD VALUE IF NOT EXISTS '{val}'"))
                 db.session.commit()
