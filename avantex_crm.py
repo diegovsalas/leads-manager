@@ -156,6 +156,20 @@ def _run_pending_migrations(app):
         except Exception as e:
             app.logger.warning("[auto-migrate] meta_formularios failed (retry on next boot): %s", e)
 
+        # ─── Perfil olfativo (FEAT-2026-12-14): leads.web_lead_id ───
+        try:
+            with db.engine.begin() as conn:
+                existe = conn.execute(text(
+                    "SELECT 1 FROM information_schema.columns WHERE table_name = 'leads' AND column_name = 'web_lead_id'"
+                )).first()
+            if not existe:
+                sql_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                        "migraciones", "sql", "20261214_perfil_olfativo.sql")
+                with open(sql_path, encoding="utf-8") as fh, db.engine.begin() as conn:
+                    conn.exec_driver_sql(fh.read())
+        except Exception as e:
+            app.logger.warning("[auto-migrate] perfil_olfativo failed (retry on next boot): %s", e)
+
         # ─── Google Ads (FEAT-2026-12-14): conexiones + columnas en leads ───
         try:
             with db.engine.begin() as conn:

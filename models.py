@@ -301,6 +301,9 @@ class Lead(db.Model):
     # FEAT-2026-12-14: leads del formulario dentro de anuncios de Google Ads.
     google_lead_id = db.Column(db.String(100), unique=True, nullable=True)
     google_campaign_id = db.Column(db.String(40), nullable=True)
+    # FEAT-2026-12-14: id del envío de un formulario web que manda en varias
+    # partes (perfil olfativo: "lead" y luego "complete"), para no duplicar.
+    web_lead_id = db.Column(db.String(100), unique=True, nullable=True)
     meta_form_id = db.Column(db.String(100), nullable=True)
     meta_ad_id = db.Column(db.String(100), nullable=True)
     meta_campaign = db.Column(db.String(200), nullable=True)

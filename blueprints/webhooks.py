@@ -1121,3 +1121,16 @@ def recibir_lead_google_ads():
     import google_ads_leads
     cuerpo, codigo = google_ads_leads.procesar(request.get_json(silent=True) or {})
     return jsonify(cuerpo), codigo
+
+
+# ══════════════════════════════════════════════
+# PERFIL OLFATIVO de aromatexbusiness.com.mx (FEAT-2026-12-14)
+# El cuestionario manda text/plain en no-cors: no hay CORS que revisar
+# (el navegador no lee la respuesta). Ver perfil_olfativo.py.
+# ══════════════════════════════════════════════
+@webhooks_bp.route("/perfil-olfativo", methods=["POST"])
+@limiter.limit("30 per hour")
+def recibir_perfil_olfativo():
+    import perfil_olfativo
+    cuerpo, codigo = perfil_olfativo.procesar(request.get_data(cache=False, as_text=False)[:200_000])
+    return jsonify(cuerpo), codigo
