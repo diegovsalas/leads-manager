@@ -5,6 +5,7 @@ leads-manager pueda operar sin Zoho.
 
 Endpoints bajo /api/oportunidades/.
 """
+from acceso_leads import con_acceso_a_lead
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from flask import Blueprint, request, jsonify, session
@@ -950,6 +951,7 @@ def delete_oportunidad(opp_id):
 
 
 @oportunidades_bp.route("/from-lead/<uuid:lead_id>", methods=["POST"])
+@con_acceso_a_lead()
 def from_lead(lead_id):
     """Crea una Oportunidad pre-rellenada con datos del Lead. El body puede
     sobrescribir cualquier campo. Mantiene FK lead_id → traza el origen."""

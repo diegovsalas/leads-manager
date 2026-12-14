@@ -1,20 +1,80 @@
 # Tareas programadas
 
-Las 13 tareas periódicas del CRM se pueden correr de dos formas. **Solo una
-a la vez** — con las dos activas, cada tarea correría duplicada: dos
+Las tareas periódicas del CRM se pueden correr de tres formas. **Solo una
+a la vez** — con dos activas, cada tarea correría duplicada: dos
 sincronizaciones de Savio, dos tandas de correos.
+
+| Modo | Quién dispara | Web lleva |
+|---|---|---|
+| **Worker propio** (recomendado) | `worker_tareas.py`, un Background Worker de Render | `SCHEDULER_EN_PROCESO=0` |
+| Scheduler interno | el mismo proceso web | `SCHEDULER_EN_PROCESO=1` (o sin la variable) |
+| Programador externo | un cron externo, por HTTP | `SCHEDULER_EN_PROCESO=0` |
 
 Las dos leen la misma lista, el diccionario `TAREAS` de `tareas.py`. Ahí está
 qué hace cada tarea, cada cuánto, qué variables de entorno necesita y si está
 pausada. Cambiar de modo cambia **quién dispara** las tareas, no cuáles: si
 una está pausada o le falta su configuración, lo está en los dos modos.
 
-## Modo actual: scheduler interno
+## Worker propio (FEAT-2026-12-09)
 
-Es como funciona hoy. Un APScheduler dentro del proceso web dispara todo.
+El mismo APScheduler, con el mismo registro, pero en su propio proceso:
 
-Funciona bien mientras el servicio esté siempre despierto, y es la razón
-por la que corre con `-w 1`: dos workers duplicarían cada tarea.
+    python worker_tareas.py
+
+En el scheduler interno, la interfaz, el chat en vivo, los webhooks y ~15
+tareas compiten por el único worker web. Una sincronización lenta de Savio
+o Zoho frena la pantalla, y si el proceso cae, cae todo. Con el worker
+aparte, una tarea atorada no toca al web y viceversa.
+
+### Avisos en vivo
+
+Meta, LinkedIn y la cadencia avisan al navegador por Socket.IO ("nuevo
+lead", "cambió de etapa"). Desde otro proceso esos avisos solo llegan si
+web y worker comparten una cola de Redis en `SOCKETIO_MESSAGE_QUEUE`. Sin
+ella las tareas corren igual; lo que se pierde es la notificación
+instantánea: el lead aparece al recargar.
+
+### Cómo activarlo en Render
+
+`render.yaml` ya describe los tres servicios: el worker
+(`crm-avantex-tareas`, plan Starter), la cola (`crm-avantex-socketio`, Key
+Value gratuito) y el ajuste del web. Si el servicio no se administra con el
+Blueprint, se crean igual a mano en el panel, en este orden:
+
+1. **Grupo de variables.** Environment Groups → New: `crm-avantex-comun`.
+   Copia ahí las variables del servicio web (base, Meta, Savio, Zoho, Gmail,
+   Resend, Supabase, `SECRET_KEY`, `META_VERIFY_TOKEN`…). El worker las
+   necesita todas: cada tarea usa las de su integración. Después liga el
+   grupo también al web y borra del web las copias, para que cada secreto
+   viva en un solo lugar.
+2. **Key Value** `crm-avantex-socketio`, plan Free, **en la misma región
+   que el web**, sin acceso externo.
+3. **Background Worker** `crm-avantex-tareas`: mismo repo y rama, runtime
+   Python, build `pip install -r requirements.txt`, start
+   `python worker_tareas.py`, plan Starter. Liga el grupo
+   `crm-avantex-comun` y agrega `SOCKETIO_MESSAGE_QUEUE` = la *Internal
+   URL* del Key Value.
+4. **En el web**, en el mismo momento: `SCHEDULER_EN_PROCESO=0` y la misma
+   `SOCKETIO_MESSAGE_QUEUE`. Guarda; el web se reinicia sin scheduler.
+
+Para comprobarlo, el log del worker debe decir:
+
+    Scheduler interno: N jobs — meta-leads, gmail-poll, …
+    worker_tareas: scheduler corriendo en proceso propio
+
+y el del web: `Scheduler interno APAGADO`. Si el worker avisa
+`sin SOCKETIO_MESSAGE_QUEUE`, falta la cola en el worker.
+
+**Para volver atrás:** suspende el worker y quita
+`SCHEDULER_EN_PROCESO` del web (o ponla en 1).
+
+## Scheduler interno
+
+Era el modo hasta diciembre de 2026. Un APScheduler dentro del proceso web
+dispara todo.
+
+Funciona mientras el servicio esté siempre despierto, y es la razón por la
+que corre con `-w 1`: dos workers duplicarían cada tarea.
 
 ## Modo plan gratuito: programador externo
 

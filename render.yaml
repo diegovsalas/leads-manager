@@ -6,6 +6,18 @@ services:
     buildCommand: bash build.sh
     startCommand: gunicorn -k gevent -w 1 --timeout 120 "avantex_crm:create_app()"
     envVars:
+      # FEAT-2026-12-09: las tareas periódicas corren en crm-avantex-tareas
+      # (abajo). Este proceso ya no las dispara: con las dos en 1, cada tarea
+      # correría dos veces. Ver TAREAS.md, "Worker propio".
+      - key: SCHEDULER_EN_PROCESO
+        value: "0"
+      # La cola por la que llegan aquí los avisos en vivo que emite el worker
+      # ("nuevo_lead" de Meta y LinkedIn, cambios de la cadencia).
+      - key: SOCKETIO_MESSAGE_QUEUE
+        fromService:
+          type: keyvalue
+          name: crm-avantex-socketio
+          property: connectionString
       - key: DATABASE_URL
         sync: false
       - key: RESEND_API_KEY
@@ -91,14 +103,48 @@ services:
       - key: GOOGLE_ADS_LOGIN_CUSTOMER_ID
         sync: false
 
+  # FEAT-2026-12-09: las ~15 tareas periódicas (Meta, LinkedIn, Gmail, Savio,
+  # Zoho, respaldos, correos diarios…) en su propio proceso. Antes vivían
+  # dentro del único worker web: una sincronización lenta frenaba la
+  # interfaz y si el proceso caía, caía todo. Mismo registro (tareas.py),
+  # mismas pausas. Ver worker_tareas.py y TAREAS.md.
+  #
+  # Necesita las mismas variables que el web (base, Meta, Savio, Zoho,
+  # Gmail, Resend…). Para no copiar cada secreto dos veces, las comparten
+  # por el grupo crm-avantex-comun, que se crea en el panel de Render.
+  - type: worker
+    name: crm-avantex-tareas
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: python worker_tareas.py
+    envVars:
+      - fromGroup: crm-avantex-comun
+      - key: SOCKETIO_MESSAGE_QUEUE
+        fromService:
+          type: keyvalue
+          name: crm-avantex-socketio
+          property: connectionString
+
+  # FEAT-2026-12-09: Redis para que los avisos en vivo crucen del worker al
+  # web. Solo lleva mensajes de paso, nada que deba persistir: alcanza el
+  # plan gratuito. Sin acceso desde fuera de Render.
+  - type: keyvalue
+    name: crm-avantex-socketio
+    plan: free
+    ipAllowList: []
+
   # WhatsApp Baileys Bot
+  # FIX-2026-12-09: estaba en plan free, que apaga el servicio tras 15 min
+  # sin tráfico. Un bot dormido no recibe mensajes: el primero de la mañana
+  # espera el arranque y el emisor corta antes. Starter no se duerme.
   - type: web
     name: avantex-whatsapp-bot
     runtime: node
     rootDir: whatsapp-bot
     buildCommand: npm install
     startCommand: node index.js
-    plan: free
+    plan: starter
     envVars:
       - key: CRM_WEBHOOK_URL
         value: https://leads-manager-avantex.onrender.com/webhook/baileys
