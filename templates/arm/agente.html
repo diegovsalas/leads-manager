@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="es" data-theme="light">
+<head>
+<title>{{ agente }} — ARM</title>
+{% include "arm/_head.html" %}
+</head>
+<body>
+{% from "cs/_icons.html" import icon %}
+{% macro money(x) %}${{ "{:,.0f}".format(x or 0) }}{% endmacro %}
+
+<div class="ar-top">
+  <a href="{{ url_for('arm.index') }}">{{ icon('arrow-left', 14) }}Agentes</a>
+  <span class="sep">/</span>
+  <span class="cur">{{ agente }}</span>
+  <span class="sp"></span>
+  <span class="rol">{{ user_nombre }}</span>
+</div>
+
+<div class="ar-wrap">
+  <div class="ar-head">
+    <div>
+      <h1>{{ agente }}</h1>
+      <p class="sub">{{ sub }} ·
+        {% if tipo == 'vendedor' %}leads abiertos, del que lleva más tiempo sin contacto al más reciente
+        {% else %}cuentas de su cartera, primero las que están en riesgo{% endif %}</p>
+    </div>
+  </div>
+
+  {% if tipo == 'vendedor' %}
+  <section class="ar-sec">
+    <div class="ar-sec-h"><h2>Leads abiertos</h2><span class="hint">{{ leads|length }}{% if leads|length == 200 %} (primeros 200){% endif %}</span></div>
+    <div class="tw">
+      {% if leads %}
+      <table>
+        <thead><tr><th>Lead</th><th>Etapa</th><th>Marca</th><th>Origen</th><th class="n">Valor</th><th class="n">Días sin contacto</th></tr></thead>
+        <tbody>
+        {% for l in leads %}
+          <tr>
+            <td>{{ l.nombre }}{% if l.vencido %} <span class="chip bad">seguimiento vencido</span>{% endif %}</td>
+            <td>{{ l.etapa }}</td>
+            <td class="muted">{{ l.marca }}</td>
+            <td class="muted">{{ l.origen }}</td>
+            <td class="n">{{ money(l.valor) if l.valor else '—' }}</td>
+            <td class="n {{ 'bad' if l.dias_sin_toque and l.dias_sin_toque >= 14 else 'warn' if l.dias_sin_toque and l.dias_sin_toque >= 7 }}">
+              {{ l.dias_sin_toque if l.dias_sin_toque is not none else '—' }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<div class="vacio">Sin leads abiertos.</div>{% endif %}
+    </div>
+  </section>
+
+  <section class="ar-sec">
+    <div class="ar-sec-h"><h2>Oportunidades abiertas</h2></div>
+    <div class="tw">
+      {% if oppos %}
+      <table>
+        <thead><tr><th>Oportunidad</th><th>Etapa</th><th class="n">Valor</th><th class="n">Actualizada</th></tr></thead>
+        <tbody>
+        {% for o in oppos %}
+          <tr><td>{{ o.nombre }}</td><td>{{ o.etapa.value if o.etapa else '' }}</td>
+              <td class="n">{{ money(o.valor) }}</td>
+              <td class="n muted">{{ o.fecha_actualizacion.strftime('%d %b %Y') }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<div class="vacio">Sin oportunidades abiertas.</div>{% endif %}
+    </div>
+  </section>
+
+  {% else %}
+  <section class="ar-sec">
+    <div class="ar-sec-h"><h2>Cartera</h2><span class="hint">{{ cuentas|length }} cuentas</span></div>
+    <div class="tw">
+      {% if cuentas %}
+      <table>
+        <thead><tr><th>Cuenta</th><th>Salud</th><th>Unidades</th><th class="n">MRR</th><th class="n">Renovación</th><th class="n">Tareas</th></tr></thead>
+        <tbody>
+        {% for c in cuentas %}
+          <tr>
+            <td><a href="/cs/account/{{ c.id }}">{{ c.nombre }}</a></td>
+            <td><span class="chip {{ {'Sana':'ok','Atención':'warn','Riesgo':'bad'}.get(c.categoria, '') }}">
+              {{ c.categoria }}{% if c.score is not none %} · {{ c.score|round|int }}{% endif %}</span></td>
+            <td class="muted">{{ c.unidades }}</td>
+            <td class="n">{{ money(c.mrr) }}</td>
+            <td class="n {{ 'bad' if c.dias_renovacion is not none and c.dias_renovacion < 0 else 'warn' if c.dias_renovacion is not none and c.dias_renovacion <= 60 }}">
+              {% if c.renovacion %}{{ c.renovacion.strftime('%d %b %Y') }}{% else %}—{% endif %}</td>
+            <td class="n">{{ c.tareas }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<div class="vacio">Sin cuentas asignadas.</div>{% endif %}
+    </div>
+  </section>
+  {% endif %}
+</div>
+</body>
+</html>

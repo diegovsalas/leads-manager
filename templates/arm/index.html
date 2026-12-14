@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="es" data-theme="light">
+<head>
+<title>ARM — Avantex</title>
+{% include "arm/_head.html" %}
+</head>
+<body>
+{% from "cs/_icons.html" import icon %}
+{% macro money(x) %}${{ "{:,.0f}".format(x or 0) }}{% endmacro %}
+{% macro pct(x) %}{% if x is none %}<span class="muted">—</span>{% else %}{{ (x * 100)|round|int }}%{% endif %}{% endmacro %}
+
+<div class="ar-top">
+  <a href="/">{{ icon('arrow-left', 14) }}Pipe</a>
+  <span class="sep">/</span>
+  <span class="cur">ARM · Agentes</span>
+  <span class="sp"></span>
+  <span class="rol">{{ user_nombre }}</span>
+</div>
+
+<div class="ar-wrap">
+  <div class="ar-head">
+    <div>
+      <h1>Agentes</h1>
+      <p class="sub">Cada relación con un cliente tiene un agente al frente. La IA prospecta y califica,
+        los vendedores ganan clientes nuevos y los KAMs cuidan la cartera. Aquí se ve quién trae
+        cuánto y quién necesita ayuda.</p>
+    </div>
+    <div class="ar-seg" role="group" aria-label="Ventana de tiempo">
+      {% for d in (7, 30, 90) %}<a href="?dias={{ d }}" class="{{ 'on' if dias == d }}">{{ d }} días</a>{% endfor %}
+    </div>
+  </div>
+
+  <div class="ar-kpis">
+    <div class="ar-kpi"><div class="l">Agentes</div><div class="v">{{ resumen.agentes }}</div></div>
+    <div class="ar-kpi"><div class="l">IA activa</div><div class="v">{{ resumen.ia_activos }} / {{ ia|length }}</div></div>
+    <div class="ar-kpi"><div class="l">Costo IA ({{ dias }}d)</div><div class="v">US{{ money(resumen.costo_ia) }}</div></div>
+    <div class="ar-kpi"><div class="l">Pipe abierto</div><div class="v">{{ money(resumen.pipe) }}</div></div>
+    <div class="ar-kpi"><div class="l">MRR en cartera</div><div class="v">{{ money(resumen.mrr) }}</div></div>
+    <div class="ar-kpi"><div class="l">Agentes con alerta</div><div class="v {{ 'warn' if resumen.alertas }}">{{ resumen.alertas }}</div></div>
+  </div>
+
+  {# ── IA ── #}
+  <section class="ar-sec">
+    <div class="ar-sec-h"><h2>Agentes de IA</h2><span class="hint">Últimos {{ dias }} días · el punto verde indica actividad en la ventana</span></div>
+    <div class="ar-ia">
+      {% for a in ia %}
+      <div class="ar-card">
+        <h3><span class="dot {{ 'on' if a.activo }}"></span>{{ a.nombre }}</h3>
+        <div class="rol">{{ a.rol }}</div>
+        {% if a.error %}
+          <div class="muted">Sin datos en esta instalación.</div>
+        {% else %}
+        <dl>
+          {% for etiqueta, valor in a.metricas %}<dt>{{ etiqueta }}</dt><dd>{{ "{:,}".format(valor) }}</dd>{% endfor %}
+          <dt>Pasa a humano / ejecuta</dt><dd>{{ pct(a.conversion) }}</dd>
+        </dl>
+        {% endif %}
+        <div class="pie">
+          <span>{% if a.ultima %}Última: {{ a.ultima.strftime('%d %b %H:%M') }}{% else %}Sin actividad registrada{% endif %}{% if a.estado %} · {{ a.estado }}{% endif %}</span>
+          <span>US{{ "${:,.2f}".format(a.costo) }}</span>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  {# ── Vendedores ── #}
+  <section class="ar-sec">
+    <div class="ar-sec-h"><h2>Vendedores · clientes nuevos</h2><span class="hint">Ordenados por lo que necesita atención primero</span></div>
+    <div class="tw">
+      {% if vendedores %}
+      <table>
+        <thead><tr>
+          <th>Vendedor</th><th class="n">Leads abiertos</th><th class="n">Pipe</th>
+          <th class="n">Nuevos {{ dias }}d</th><th class="n">Ganados</th><th class="n">Cierre</th>
+          <th class="n">Sin tocar 7d+</th><th class="n">Seguim. vencidos</th><th class="n">Oportunidades</th>
+        </tr></thead>
+        <tbody>
+        {% for v in vendedores %}
+          <tr>
+            <td>
+              <a href="{{ url_for('arm.vendedor', uid=v.id) }}">{{ v.nombre }}</a>
+              {% if not v.en_turno %}<span class="chip">fuera de turno</span>{% endif %}
+              <div class="muted" style="font-size:11px">{{ v.rol }}{% if v.marcas %} · {{ v.marcas|join(', ') }}{% endif %}</div>
+              {% if v.alerta %}<div class="alerta">{{ v.alerta }}</div>{% endif %}
+            </td>
+            <td class="n">{{ v.abiertos }}</td>
+            <td class="n">{{ money(v.valor) }}</td>
+            <td class="n">{{ v.nuevos }}</td>
+            <td class="n">{{ v.ganados }}</td>
+            <td class="n">{{ pct(v.tasa_cierre) }}</td>
+            <td class="n {{ 'warn' if v.sin_tocar }}">{{ v.sin_tocar }}</td>
+            <td class="n {{ 'bad' if v.vencidos }}">{{ v.vencidos }}</td>
+            <td class="n">{{ v.oppos }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<div class="vacio">No hay vendedores con cartera.</div>{% endif %}
+    </div>
+  </section>
+
+  {# ── KAMs ── #}
+  <section class="ar-sec">
+    <div class="ar-sec-h"><h2>KAMs · cartera actual</h2><span class="hint">Salud = health score de CS · renovaciones en los próximos 60 días</span></div>
+    <div class="tw">
+      {% if kams %}
+      <table>
+        <thead><tr>
+          <th>KAM</th><th class="n">Cuentas</th><th class="n">MRR</th><th class="n">Salud prom.</th>
+          <th class="n">En riesgo</th><th class="n">Renovaciones</th><th class="n">Tareas</th>
+          <th class="n">Vencidas</th><th class="n">Upsell abierto</th>
+        </tr></thead>
+        <tbody>
+        {% for k in kams %}
+          <tr>
+            <td>
+              <a href="{{ url_for('arm.kam', uid=k.id) }}">{{ k.nombre }}</a>
+              {% if k.alerta %}<div class="alerta">{{ k.alerta }}</div>{% endif %}
+            </td>
+            <td class="n">{{ k.cuentas }}</td>
+            <td class="n">{{ money(k.mrr) }}</td>
+            <td class="n">{% if k.salud is none %}<span class="muted">—</span>{% else %}{{ k.salud|round|int }}{% endif %}</td>
+            <td class="n {{ 'bad' if k.en_riesgo }}">{{ k.en_riesgo }}</td>
+            <td class="n {{ 'warn' if k.renovaciones }}">{{ k.renovaciones }}</td>
+            <td class="n">{{ k.tareas }}</td>
+            <td class="n {{ 'bad' if k.tareas_vencidas }}">{{ k.tareas_vencidas }}</td>
+            <td class="n">{{ money(k.upsell) }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<div class="vacio">No hay KAMs con cuentas asignadas.</div>{% endif %}
+    </div>
+  </section>
+</div>
+</body>
+</html>
